@@ -273,46 +273,78 @@ export default function StudioRunArea({
       )}
 
       {route && !isExample && (
-        <div className="surface space-y-3 p-3 sm:p-3.5">
-          {/* 3-Solver Domain Switcher Rail */}
-          <div role="tablist" aria-label="三大求解引擎切换" className="grid gap-2 md:grid-cols-3">
-            {SOLVER_DOMAINS.map((engine) => {
-              const Icon = engine.icon;
-              const selected = activeDomain === engine.id;
-              const count = domainOptions[engine.id].length;
-              return (
-                <button
-                  key={engine.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => handleSelectDomain(engine.id)}
-                  className={`flex items-start justify-between gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
-                    selected
-                      ? "border-primary/60 bg-primary/10 shadow-sm"
-                      : "border-border/70 bg-background/50 hover:border-border hover:bg-muted/40"
-                  }`}
-                >
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <span className={`mt-0.5 rounded p-1.5 ${selected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
-                      <Icon className="size-4" />
-                    </span>
-                    <div className="min-w-0">
-                      <p className={`text-xs font-semibold sm:text-sm ${selected ? "text-foreground" : "text-foreground/85"}`}>
-                        {engine.name}
-                      </p>
-                      <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{engine.kernel}</p>
+        <div className="surface space-y-2.5 p-2.5 sm:p-3">
+          {/* Show full 3-card descriptive switcher only on launchpad; use compact single-row rail when object is active */}
+          {!showLaunchpad && target ? (
+            <div role="tablist" aria-label="三大求解引擎切换" className="flex flex-wrap items-center gap-1 rounded-md border bg-background/60 p-0.5">
+              {SOLVER_DOMAINS.map((engine) => {
+                const Icon = engine.icon;
+                const selected = activeDomain === engine.id;
+                const count = domainOptions[engine.id].length;
+                return (
+                  <button
+                    key={engine.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => handleSelectDomain(engine.id)}
+                    className={`flex flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                      selected
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"
+                    }`}
+                  >
+                    <Icon className="size-3.5 shrink-0" />
+                    <span>{engine.name}</span>
+                    {count > 0 && (
+                      <span className={`mono rounded px-1 text-[10px] ${selected ? "bg-background/20" : "bg-muted"}`}>
+                        {count}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <div role="tablist" aria-label="三大求解引擎切换" className="grid gap-2 md:grid-cols-3">
+              {SOLVER_DOMAINS.map((engine) => {
+                const Icon = engine.icon;
+                const selected = activeDomain === engine.id;
+                const count = domainOptions[engine.id].length;
+                return (
+                  <button
+                    key={engine.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={selected}
+                    onClick={() => handleSelectDomain(engine.id)}
+                    className={`flex items-start justify-between gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
+                      selected
+                        ? "border-primary/60 bg-primary/10 shadow-sm"
+                        : "border-border/70 bg-background/50 hover:border-border hover:bg-muted/40"
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span className={`mt-0.5 rounded p-1.5 ${selected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                        <Icon className="size-4" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className={`text-xs font-semibold sm:text-sm ${selected ? "text-foreground" : "text-foreground/85"}`}>
+                          {engine.name}
+                        </p>
+                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{engine.kernel}</p>
+                      </div>
                     </div>
-                  </div>
-                  <span className={`mono shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                    count > 0 ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"
-                  }`}>
-                    {count > 0 ? `${count} 个对象` : "待创建"}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+                    <span className={`mono shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                      count > 0 ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"
+                    }`}>
+                      {count > 0 ? `${count} 个对象` : "待创建"}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Domain-Scoped Object Bar (shown when an active object or creation draft is open in this solver) */}
           {!missing && !showLaunchpad && target && (

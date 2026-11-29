@@ -218,6 +218,10 @@ export interface AxisFrameState {
   readonly speedRpm: number;
   readonly worldPoseMm: readonly [number, number, number];
   readonly stopLatched: boolean;
+  readonly followingErrorMm?: number;
+  readonly cia402StatusWord?: number;
+  readonly touchProbeLatchedMm?: number | null;
+  readonly touchProbeLatchCount?: number;
 }
 
 export interface RuntimeSignalEvent {
@@ -249,6 +253,8 @@ export interface AxisRunSummary {
   readonly stopTriggeredAtMs: number | null;
   readonly stopTriggerPositionMm: number | null;
   readonly brakingDistanceMm: number | null;
+  readonly touchProbeLatchedMm?: number | null;
+  readonly touchProbeLatchCount?: number;
 }
 
 export interface RuntimeTrace {

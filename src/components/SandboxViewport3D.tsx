@@ -56,6 +56,12 @@ export interface SandboxViewport3DProps {
   actualTrailMm?: readonly (readonly [number, number, number])[];
   trailInWorkpieceFrame?: boolean;
   showTipMarker?: boolean;
+  interferingNodeIds?: readonly string[];
+  caliperOverlay?: {
+    readonly pointAMm: readonly [number, number, number];
+    readonly pointBMm: readonly [number, number, number];
+    readonly labelText: string;
+  } | null;
 }
 
 const clamp = (v: number, low: number, high: number) => Math.max(low, Math.min(high, v));
@@ -85,6 +91,8 @@ export default function SandboxViewport3D({
   actualTrailMm,
   trailInWorkpieceFrame = false,
   showTipMarker = false,
+  interferingNodeIds,
+  caliperOverlay = null,
 }: SandboxViewport3DProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const sceneCtxRef = useRef<{
@@ -99,6 +107,7 @@ export default function SandboxViewport3D({
     stockAnchorGroup: THREE.Group;
     stockMeshCtrl: ReturnType<typeof createMiloStockMesh>;
     trailsGroup: THREE.Group;
+    caliperGroup: THREE.Group;
     xrayGroup: THREE.Group;
     nodeObjects: Map<string, THREE.Group>;
     snapMeshes: Array<{
@@ -115,6 +124,7 @@ export default function SandboxViewport3D({
     targetsOverlay: HTMLDivElement;
     tipBadgeEl: HTMLDivElement;
     xrayBadgeEl: HTMLDivElement;
+    caliperBadgeEl: HTMLDivElement;
     labelEls: Map<string, HTMLButtonElement>;
     targetBadgeEls: Map<string, HTMLDivElement>;
     lastAutoFitKey: string;
@@ -149,6 +159,7 @@ export default function SandboxViewport3D({
   const physicsRef = useRef(physicsHighlight);
   const trailInWorkpieceRef = useRef(trailInWorkpieceFrame);
   const showTipMarkerRef = useRef(showTipMarker);
+  const caliperRef = useRef(caliperOverlay);
   const onSelectRef = useRef(onSelectNode);
   const onSnapRef = useRef(onSnapBlock);
   const onHoverRef = useRef(onHoverSnapChange);
@@ -168,6 +179,7 @@ export default function SandboxViewport3D({
     physicsRef.current = physicsHighlight;
     trailInWorkpieceRef.current = trailInWorkpieceFrame;
     showTipMarkerRef.current = showTipMarker;
+    caliperRef.current = caliperOverlay;
     onSelectRef.current = onSelectNode;
     onSnapRef.current = onSnapBlock;
     onHoverRef.current = onHoverSnapChange;
@@ -186,6 +198,7 @@ export default function SandboxViewport3D({
     physicsHighlight,
     trailInWorkpieceFrame,
     showTipMarker,
+    caliperOverlay,
     onSelectNode,
     onSnapBlock,
     onHoverSnapChange,
@@ -357,8 +370,12 @@ export default function SandboxViewport3D({
     xrayBadgeEl.className =
       "pointer-events-none absolute hidden whitespace-nowrap rounded-full border border-red-400/70 bg-[#2a0c0c]/95 px-2.5 py-0.5 text-[10px] font-semibold text-red-200 shadow-lg";
 
+    const caliperBadgeEl = document.createElement("div");
+    caliperBadgeEl.className =
+      "pointer-events-none absolute hidden whitespace-nowrap rounded-md border border-amber-400/80 bg-[#231908]/95 px-2.5 py-0.5 font-mono text-[10.5px] font-semibold text-amber-200 shadow-lg";
+
     container.innerHTML = "";
-    container.append(canvas, labelsOverlay, targetsOverlay, tipBadgeEl, xrayBadgeEl);
+    container.append(canvas, labelsOverlay, targetsOverlay, tipBadgeEl, xrayBadgeEl, caliperBadgeEl);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = false;
@@ -390,9 +407,10 @@ export default function SandboxViewport3D({
     stockAnchorGroup.add(stockMeshCtrl.mesh);
     stockAnchorGroup.visible = false;
     const trailsGroup = new THREE.Group();
+    const caliperGroup = new THREE.Group();
     const xrayGroup = new THREE.Group();
     ghostGroup.visible = false;
-    scene.add(partsGroup, stockAnchorGroup, trailsGroup, xrayGroup, snapGroup, targetsGroup, ghostGroup);
+    scene.add(partsGroup, stockAnchorGroup, trailsGroup, caliperGroup, xrayGroup, snapGroup, targetsGroup, ghostGroup);
 
     const leaderMat = new THREE.LineDashedMaterial({
       color: 0x5eead4,
@@ -522,6 +540,28 @@ export default function SandboxViewport3D({
         }
       } else {
         xrayBadgeEl.style.display = "none";
+      }
+
+      const cal = caliperRef.current;
+      if (cal) {
+        projected
+          .set(
+            (cal.pointAMm[0] + cal.pointBMm[0]) * 0.5,
+            (cal.pointAMm[1] + cal.pointBMm[1]) * 0.5,
+            (cal.pointAMm[2] + cal.pointBMm[2]) * 0.5 + 14,
+          )
+          .project(camera);
+        if (projected.z <= 1 && projected.z >= -1) {
+          caliperBadgeEl.textContent = cal.labelText;
+          caliperBadgeEl.style.display = "block";
+          const cw = caliperBadgeEl.offsetWidth || 160;
+          caliperBadgeEl.style.left = `${clamp(((projected.x + 1) * w) / 2 - cw / 2, 6, Math.max(6, w - cw - 6))}px`;
+          caliperBadgeEl.style.top = `${clamp(((1 - projected.y) * h) / 2 - 24, 6, Math.max(6, h - 28))}px`;
+        } else {
+          caliperBadgeEl.style.display = "none";
+        }
+      } else {
+        caliperBadgeEl.style.display = "none";
       }
 
       for (const t of worldTargetsRef.current) {
@@ -739,6 +779,7 @@ export default function SandboxViewport3D({
       stockAnchorGroup,
       stockMeshCtrl,
       trailsGroup,
+      caliperGroup,
       xrayGroup,
       nodeObjects,
       snapMeshes,
@@ -748,6 +789,7 @@ export default function SandboxViewport3D({
       targetsOverlay,
       tipBadgeEl,
       xrayBadgeEl,
+      caliperBadgeEl,
       labelEls,
       targetBadgeEls,
       lastAutoFitKey: "",
@@ -771,6 +813,7 @@ export default function SandboxViewport3D({
       disposeGroupResources(targetsGroup);
       disposeGroupResources(ghostGroup);
       disposeGroupResources(trailsGroup);
+      disposeGroupResources(caliperGroup);
       disposeGroupResources(xrayGroup);
       stockMeshCtrl.dispose();
       leaderLinesObj.geometry.dispose();
@@ -783,6 +826,7 @@ export default function SandboxViewport3D({
       targetsOverlay.innerHTML = "";
       tipBadgeEl.remove();
       xrayBadgeEl.remove();
+      caliperBadgeEl.remove();
       canvas.remove();
       renderer.dispose();
       renderer.forceContextLoss();
@@ -795,10 +839,11 @@ export default function SandboxViewport3D({
     [workspace.packages],
   );
   const overloadedKey = physicsHighlight?.overloadedNodeIds.join(",") ?? "";
+  const interferingKey = interferingNodeIds?.join(",") ?? "";
   const structureSig = useMemo(
     () =>
-      `${assembly.id}::${solved.nodes.map((n) => `${n.path}:${n.packageKey}`).join("|")}::sel=${selectedNodeId}::xray=${xrayMode ? 1 : 0}::layer=${activeLayerId ?? ""}::over=${overloadedKey}`,
-    [assembly.id, solved.nodes, selectedNodeId, xrayMode, activeLayerId, overloadedKey],
+      `${assembly.id}::${solved.nodes.map((n) => `${n.path}:${n.packageKey}`).join("|")}::sel=${selectedNodeId}::xray=${xrayMode ? 1 : 0}::layer=${activeLayerId ?? ""}::over=${overloadedKey}::intf=${interferingKey}`,
+    [assembly.id, solved.nodes, selectedNodeId, xrayMode, activeLayerId, overloadedKey, interferingKey],
   );
 
   useEffect(() => {
@@ -812,12 +857,14 @@ export default function SandboxViewport3D({
     ctx.labelEls.clear();
 
     const overloadedSet = new Set(overloadedKey ? overloadedKey.split(",") : []);
+    const interferingSet = new Set(interferingKey ? interferingKey.split(",") : []);
 
     for (const node of solvedRef.current.nodes) {
       const pkg = node.pkg ?? packagesMap.get(node.packageKey);
       const isSel = selectedNodeId === node.path;
       const layer = classifyNodeFunctionalLayer(pkg);
-      const isOverloaded = overloadedSet.has(node.path) || overloadedSet.has(node.id);
+      const isInterfering = interferingSet.has(node.path) || interferingSet.has(node.id);
+      const isOverloaded = isInterfering || overloadedSet.has(node.path) || overloadedSet.has(node.id);
       const isDimmedByLayer = Boolean(activeLayerId && activeLayerId !== layer && !isSel);
       const makeXrayGhost = Boolean(isDimmedByLayer || (xrayMode && layer === "skeleton" && !isSel && !isOverloaded));
 
@@ -831,7 +878,10 @@ export default function SandboxViewport3D({
               child.material.depthWrite = false;
               child.castShadow = false;
             }
-            if (isOverloaded) {
+            if (isInterfering) {
+              child.material.emissive.setHex(0xf43f5e);
+              child.material.emissiveIntensity = 0.95;
+            } else if (isOverloaded) {
               child.material.emissive.setHex(0xdc2626);
               child.material.emissiveIntensity = 0.88;
             } else if (!makeXrayGhost && xrayMode && (layer === "transmission" || layer === "actuator")) {
@@ -868,7 +918,7 @@ export default function SandboxViewport3D({
       ctx.lastAutoFitKey = assembly.id;
       ctx.fitCamera();
     }
-  }, [structureSig, assembly.id, packagesMap, selectedNodeId, xrayMode, activeLayerId, overloadedKey, applyPosesAndPaint]);
+  }, [structureSig, assembly.id, packagesMap, selectedNodeId, xrayMode, activeLayerId, overloadedKey, interferingKey, applyPosesAndPaint]);
 
   // Rebuild planned vs actual 3D trajectory ribbons
   useEffect(() => {
@@ -916,6 +966,46 @@ export default function SandboxViewport3D({
 
     ctx.paint();
   }, [idealTrailMm, actualTrailMm, overloadedKey, physicsHighlight?.columnDeflectionUm]);
+
+  // Rebuild 3D point-to-point caliper dimension line & endpoint markers
+  useEffect(() => {
+    const ctx = sceneCtxRef.current;
+    if (!ctx) return;
+
+    disposeGroupResources(ctx.caliperGroup);
+    ctx.caliperGroup.clear();
+
+    if (caliperOverlay) {
+      const pA = new THREE.Vector3(caliperOverlay.pointAMm[0], caliperOverlay.pointAMm[1], caliperOverlay.pointAMm[2]);
+      const pB = new THREE.Vector3(caliperOverlay.pointBMm[0], caliperOverlay.pointBMm[1], caliperOverlay.pointBMm[2]);
+      const lineGeo = new THREE.BufferGeometry().setFromPoints([pA, pB]);
+      const lineMat = new THREE.LineDashedMaterial({
+        color: 0xfbbf24,
+        dashSize: 6,
+        gapSize: 3,
+        depthTest: false,
+        transparent: true,
+        opacity: 0.96,
+      });
+      const dimLine = new THREE.Line(lineGeo, lineMat);
+      dimLine.computeLineDistances();
+      dimLine.renderOrder = 5;
+
+      const dotGeoA = new THREE.SphereGeometry(4.5, 14, 10);
+      const dotGeoB = new THREE.SphereGeometry(4.5, 14, 10);
+      const dotMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, depthTest: false });
+      const dotA = new THREE.Mesh(dotGeoA, dotMat);
+      const dotB = new THREE.Mesh(dotGeoB, dotMat.clone());
+      dotA.position.copy(pA);
+      dotB.position.copy(pB);
+      dotA.renderOrder = 6;
+      dotB.renderOrder = 6;
+
+      ctx.caliperGroup.add(dimLine, dotA, dotB);
+    }
+
+    ctx.paint();
+  }, [caliperOverlay]);
 
   // Rebuild ghost hologram when armedBlockId changes
   useEffect(() => {

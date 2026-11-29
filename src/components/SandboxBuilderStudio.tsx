@@ -19,6 +19,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Ruler,
   Save,
   Sparkles,
   Trash2,
@@ -27,6 +28,11 @@ import {
   X,
   Zap,
 } from "lucide-react";
+import {
+  analyzeAssemblyEngineering,
+  formatAssemblyKinematicsCppHeader,
+  measureAssemblyCaliper,
+} from "@contracts/assembly-analysis";
 import { solveArticulatedAssembly } from "@contracts/articulated-kinematics";
 import { parseImportCatalog, type ModelRef } from "@contracts/import-catalog";
 import {
@@ -72,10 +78,11 @@ import {
   updateSandboxNode,
   type SandboxChallengeDef,
 } from "@contracts/sandbox-challenges";
+import { buildL3PmsmCutawayDriveTemplate } from "@contracts/l3-cutaway-templates";
 import { type StudioRoute } from "@contracts/studio-navigation";
 import { packageKey } from "@contracts/twin-device";
 import { parseWorkspace, type TwinWorkspace } from "@contracts/twin-simulation";
-import { loadUniversalArchetype } from "@contracts/universal-archetypes";
+import { buildReusableRocketTemplate, loadUniversalArchetype } from "@contracts/universal-archetypes";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -83,6 +90,7 @@ import { Input } from "@/components/ui/input";
 import { IS_PAGES } from "@/const";
 import { downloadBlob } from "@/lib/download";
 import { describeModel, putModelBundle } from "@/lib/model-files";
+import L3MultiphysicsBench, { type L3BenchDomain } from "./L3MultiphysicsBench";
 import PrimitivePartCreator from "./PrimitivePartCreator";
 import { SandboxBlockIcon } from "./SandboxBlockIcon";
 import SandboxViewport3D from "./SandboxViewport3D";
@@ -98,8 +106,8 @@ export interface SandboxBuilderStudioProps {
   onNavigate: (route: StudioRoute, message?: string) => void;
 }
 
-type StudioStage = "start" | "build" | "simulate";
-type PaletteFilter = "all" | "frame" | "motion" | "actuator" | "modules";
+type StudioStage = "start" | "build" | "simulate" | "l3";
+type PaletteFilter = "all" | "frame" | "motion" | "actuator" | "sensor" | "modules";
 
 interface MachineEditorSession {
   workspace: TwinWorkspace;
@@ -123,6 +131,7 @@ const FILTER_TABS: ReadonlyArray<{ id: PaletteFilter; label: string }> = [
   { id: "frame", label: "骨架" },
   { id: "motion", label: "关节" },
   { id: "actuator", label: "动力" },
+  { id: "sensor", label: "传感" },
   { id: "modules", label: "总成" },
 ];
 
@@ -217,6 +226,7 @@ export default function SandboxBuilderStudio({
   const initialState = useMemo(() => makeInitialSession(initialChallengeId), [initialChallengeId]);
 
   const [stage, setStage] = useState<StudioStage>(initialState.stage);
+  const [l3Domain, setL3Domain] = useState<L3BenchDomain>("pmsm");
   const [session, setSession] = useState<MachineEditorSession>(initialState.session);
   const [customModules, setCustomModules] = useState<CustomModuleRecord[]>(readCustomModules);
   const [encapsulateDraft, setEncapsulateDraft] = useState("");
@@ -252,6 +262,9 @@ export default function SandboxBuilderStudio({
   // Modals & transient feedback
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [bomOpen, setBomOpen] = useState(false);
+  const [sizingOpen, setSizingOpen] = useState(false);
+  const [caliperMode, setCaliperMode] = useState(false);
+  const [caliperAnchorId, setCaliperAnchorId] = useState("");
   const [photoOpen, setPhotoOpen] = useState(false);
   const [customCreatorOpen, setCustomCreatorOpen] = useState(false);
   const [saveNameDraft, setSaveNameDraft] = useState("");
@@ -309,6 +322,38 @@ export default function SandboxBuilderStudio({
   const physicsModel = useMemo(
     () => deriveAssemblyPhysicsModel(session.workspace, session.assembly, selectedNodeId),
     [session.workspace, session.assembly, selectedNodeId],
+  );
+
+  const assemblyAnalysis = useMemo(
+    () => analyzeAssemblyEngineering(session.workspace, session.assembly, session.commands),
+    [session.workspace, session.assembly, session.commands],
+  );
+
+  const interferingNodeIds = useMemo(
+    () => Array.from(new Set(assemblyAnalysis.interferences.flatMap((it) => [it.nodeA, it.nodeB]))),
+    [assemblyAnalysis.interferences],
+  );
+
+  const caliperResult = useMemo(
+    () =>
+      caliperMode && caliperAnchorId && selectedNodeId && caliperAnchorId !== selectedNodeId
+        ? measureAssemblyCaliper(session.workspace, session.assembly, caliperAnchorId, selectedNodeId, {
+            commands: session.commands,
+          })
+        : null,
+    [caliperMode, caliperAnchorId, selectedNodeId, session.workspace, session.assembly, session.commands],
+  );
+
+  const caliperOverlay = useMemo(
+    () =>
+      caliperResult
+        ? {
+            pointAMm: caliperResult.pointAMm,
+            pointBMm: caliperResult.pointBMm,
+            labelText: `📏 ${caliperResult.distanceMm} mm (ΔX ${caliperResult.deltaMm[0]} · ΔY ${caliperResult.deltaMm[1]} · ΔZ ${caliperResult.deltaMm[2]} · ∠${caliperResult.normalAngleDeg}°)`,
+          }
+        : null,
+    [caliperResult],
   );
 
   const activeLabEval = useMemo(
@@ -472,17 +517,64 @@ export default function SandboxBuilderStudio({
 
   function handleLoadShowcase(id: ShowcaseTemplateId, targetStage: "build" | "simulate") {
     setError("");
-    const loaded = id === "gantry-mill" ? buildGantryMillTemplate() : loadUniversalArchetype(id);
+    const loaded =
+      id === "gantry-mill"
+        ? buildGantryMillTemplate()
+        : id === "pmsm-cutaway-drive"
+          ? buildL3PmsmCutawayDriveTemplate()
+          : loadUniversalArchetype(id);
     pushSessionUpdate(loaded.workspace, loaded.assembly);
     setFromZeroLabId("");
     setLabEngineModuleId("");
     setArmedItem(null);
     setSelectedNodeId("");
     setPreferredParentId("");
-    setExplodePct(0);
-    setXrayMode(false);
-    setHoverHint("");
+    const isCutaway = id === "pmsm-cutaway-drive" && targetStage === "build";
+    setExplodePct(isCutaway ? 36 : 0);
+    setXrayMode(isCutaway);
+    setHoverHint(
+      isCutaway
+        ? "已开启 X-Ray 外壳半透明透视与 36% 爆炸拆解 — 可逐件点击检视铜绕组、磁瓦、抱闸与光学码盘"
+        : "",
+    );
     setStage(targetStage);
+    setFitToken((n) => n + 1);
+  }
+
+  function handleInspectL3Cutaway(domain: L3BenchDomain) {
+    setError("");
+    const loaded =
+      domain === "pmsm" ? buildL3PmsmCutawayDriveTemplate() : buildReusableRocketTemplate();
+    pushSessionUpdate(loaded.workspace, loaded.assembly);
+    setFromZeroLabId("");
+    setLabEngineModuleId("");
+    setArmedItem(null);
+    setSelectedNodeId("");
+    setPreferredParentId("");
+    setXrayMode(true);
+    setExplodePct(38);
+    setHoverHint(
+      domain === "pmsm"
+        ? "X-Ray 透视解剖：铝合金机壳已半透明化，内部硅钢叠片、6相紫铜绕组、N42SH磁瓦、抱闸与23-bit码盘清晰可见"
+        : "X-Ray 透视解剖：箭体蒙皮与整流罩已半透明化，内部共底隔框、环形防晃挡板、COPV氦气球瓶、液氧下导流管与MVac真空喷管清晰可见",
+    );
+    setStage("build");
+    setFitToken((n) => n + 1);
+  }
+
+  function handleSimulateL3Mujoco(domain: L3BenchDomain) {
+    setError("");
+    const loaded =
+      domain === "pmsm" ? buildL3PmsmCutawayDriveTemplate() : buildReusableRocketTemplate();
+    pushSessionUpdate(loaded.workspace, loaded.assembly);
+    setFromZeroLabId("");
+    setLabEngineModuleId("");
+    setArmedItem(null);
+    setSelectedNodeId("");
+    setPreferredParentId("");
+    setXrayMode(false);
+    setExplodePct(0);
+    setStage("simulate");
     setFitToken((n) => n + 1);
   }
 
@@ -714,28 +806,35 @@ export default function SandboxBuilderStudio({
 
   const leadPhysicsSection = physicsModel.sections[0];
 
+  const caliperAnchorNode = caliperAnchorId
+    ? session.assembly.nodes.find((n) => n.id === caliperAnchorId)
+    : undefined;
+
   const viewportHudText = armedItem
     ? preferredParentNode
-      ? `已拿起模块 — 点击「${preferredParentNode.label ?? preferredParentNode.id}」的蓝色发光球吸附`
-      : "已拿起零件 — 点击 3D 视口青色发光球吸附（或点击右栏 + 号）"
-    : hoverHint ||
-      (session.assembly.nodes.length === 0
-        ? "空白画布 (0 件) — 从左侧选零件放置第 1 件基准刚体"
-        : `${session.assembly.name} · ${session.assembly.nodes.length}件`);
+      ? `点击「${preferredParentNode.label ?? preferredParentNode.id}」的蓝色球吸附`
+      : "点击 3D 青色球吸附（或点击右栏 + 号）"
+    : caliperMode
+      ? caliperResult
+        ? `卡尺：${caliperResult.labelA} ↔ ${caliperResult.labelB} = ${caliperResult.distanceMm} mm`
+        : caliperAnchorNode
+          ? `起点「${caliperAnchorNode.label ?? caliperAnchorNode.id}」— 点击第 2 个零件测距`
+          : "卡尺已开启 — 依次点击 2 个零件测距"
+      : hoverHint;
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      {/* Minimal 3-Stage Studio Header */}
-      <header className="surface flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h1 className="flex shrink-0 items-center gap-1.5 text-sm font-semibold text-foreground">
+      {/* Compact Single-Row Studio Header */}
+      <header className="surface flex shrink-0 items-center justify-between gap-2 overflow-x-auto px-2.5 py-1.5">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <h1 className="flex shrink-0 items-center gap-1 text-sm font-semibold text-foreground">
             <Blocks className="size-4 text-primary" />
-            <span>构元 · 造物台</span>
+            <span>构元</span>
           </h1>
           <Button
             size="sm"
             variant="outline"
-            className="h-7 max-w-[14rem] gap-1 px-2 text-xs"
+            className="h-7 max-w-[7.5rem] gap-1 px-2 text-xs lg:max-w-[12rem]"
             onClick={() => {
               setSaveNameDraft(session.assembly.name);
               setLibraryOpen(true);
@@ -743,40 +842,39 @@ export default function SandboxBuilderStudio({
           >
             <FolderOpen className="size-3.5 shrink-0 text-primary" />
             <span className="truncate">{session.assembly.name}</span>
-            <span className="shrink-0 text-[10px] text-muted-foreground">
-              {session.assembly.nodes.length}件
-            </span>
           </Button>
         </div>
 
-        {/* 3 Clean Linear Stages */}
-        <div role="tablist" aria-label="造物工作流阶段" className="flex items-center gap-1 rounded-md border bg-background/70 p-0.5">
+        {/* 4 Compact Stage Tabs */}
+        <div role="tablist" aria-label="造物工作流阶段" className="flex shrink-0 items-center gap-0.5 rounded-md border bg-background/70 p-0.5">
           <Button
             size="sm"
             role="tab"
+            aria-label="起点与样机"
             aria-selected={stage === "start"}
             variant={stage === "start" ? "default" : "ghost"}
-            className="h-7 px-2.5 text-xs"
+            className="h-7 whitespace-nowrap px-2 text-xs"
             onClick={() => {
               setArmedItem(null);
               setStage("start");
             }}
           >
-            <Compass className="size-3.5" /> 起点与样机
+            <Compass className="size-3.5" /> 起点
           </Button>
           <Button
             size="sm"
             role="tab"
+            aria-label="拼装设计"
             aria-selected={stage === "build"}
             variant={stage === "build" ? "default" : "ghost"}
-            className="h-7 px-2.5 text-xs"
+            className="h-7 whitespace-nowrap px-2 text-xs"
             onClick={() => {
               setArmedItem(null);
               setStage("build");
               setFitToken((n) => n + 1);
             }}
           >
-            <Blocks className="size-3.5" /> 拼装设计
+            <Blocks className="size-3.5" /> 拼装
             <span className="ml-0.5 rounded bg-background/40 px-1 text-[10px]">
               {session.assembly.nodes.length}
             </span>
@@ -784,39 +882,68 @@ export default function SandboxBuilderStudio({
           <Button
             size="sm"
             role="tab"
+            aria-label="物理仿真"
             aria-selected={stage === "simulate"}
             variant={stage === "simulate" ? "default" : "ghost"}
-            className="h-7 px-2.5 text-xs"
+            className="h-7 whitespace-nowrap px-2 text-xs"
             onClick={() => {
               setArmedItem(null);
               setStage("simulate");
             }}
           >
-            <Play className="size-3.5" /> 物理仿真
+            <Play className="size-3.5" /> 仿真
+          </Button>
+          <Button
+            size="sm"
+            role="tab"
+            aria-label="L3 多物理场"
+            aria-selected={stage === "l3"}
+            variant={stage === "l3" ? "default" : "ghost"}
+            className="h-7 whitespace-nowrap px-2 text-xs"
+            onClick={() => {
+              setArmedItem(null);
+              setStage("l3");
+            }}
+          >
+            <Zap className="size-3.5" /> 多物理场
           </Button>
         </div>
 
         {/* Clean Secondary Actions */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {saveFeedback && (
-            <span className="hidden items-center gap-1 rounded bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-300 sm:inline-flex">
+            <span className="hidden items-center gap-1 rounded bg-emerald-500/15 px-2 py-1 text-[11px] text-emerald-300 xl:inline-flex">
               <Check className="size-3" /> {saveFeedback}
             </span>
           )}
-          <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setBomOpen(true)}>
+          {assemblyAnalysis.interferences.length > 0 && (
+            <Button
+              size="sm"
+              variant="destructive"
+              className="h-7 whitespace-nowrap px-2 text-xs"
+              onClick={() => setSizingOpen(true)}
+            >
+              <AlertTriangle className="size-3.5" />
+              干涉 ({assemblyAnalysis.interferences.length})
+            </Button>
+          )}
+          <Button size="sm" variant="outline" className="h-7 whitespace-nowrap px-2 text-xs" onClick={() => setBomOpen(true)}>
             <Package className="size-3.5" />
-            {session.assembly.nodes.length > 0 ? `BOM (¥${livePhysics.totalCostCny})` : "BOM 清单"}
+            {session.assembly.nodes.length > 0 ? `BOM ¥${livePhysics.totalCostCny}` : "BOM"}
           </Button>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="secondary" className="h-7 px-2 text-xs">
-                <Wrench className="size-3.5" /> 进阶工程
+              <Button size="sm" variant="secondary" aria-label="进阶工程" className="h-7 whitespace-nowrap px-2 text-xs">
+                <Wrench className="size-3.5" /> 进阶
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-60">
               <DropdownMenuItem onSelect={() => handleSaveCurrentMachine()} disabled={session.assembly.nodes.length === 0}>
                 <Save /> 保存当前作品到本地
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => setSizingOpen(true)} disabled={session.assembly.nodes.length === 0}>
+                <Zap /> 选型校核与空间干涉 ({assemblyAnalysis.joints.length}轴)
               </DropdownMenuItem>
               <DropdownMenuItem
                 onSelect={() => {
@@ -855,6 +982,12 @@ export default function SandboxBuilderStudio({
           onStartBlank={() => startBlankCanvas("")}
           onStartGuidedLab={(labId) => startBlankCanvas(labId)}
           onLoadShowcase={handleLoadShowcase}
+          onOpenL3Bench={(domain) => {
+            setL3Domain(domain);
+            setArmedItem(null);
+            setStage("l3");
+          }}
+          onInspectCutaway={handleInspectL3Cutaway}
           onOpenSaved={handleOpenSaved}
           onDeleteSaved={(id) => onSaveWorkspace(deleteSandboxMachineFromWorkspace(workspace, id))}
         />
@@ -900,8 +1033,8 @@ export default function SandboxBuilderStudio({
               mobileTab === "left" ? "flex" : "hidden md:flex"
             }`}
           >
-            {/* 5 Clean Category Tabs */}
-            <div className="grid shrink-0 grid-cols-5 gap-1 rounded-md border bg-background/60 p-0.5" role="tablist">
+            {/* 6 Clean Category Tabs */}
+            <div className="grid shrink-0 grid-cols-6 gap-0.5 rounded-md border bg-background/60 p-0.5" role="tablist">
               {FILTER_TABS.map((t) => (
                 <button
                   key={t.id}
@@ -1006,48 +1139,73 @@ export default function SandboxBuilderStudio({
               </div>
             ) : (
               <div className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+                {preferredParentNode && (
+                  <div className="flex items-center justify-between gap-1.5 rounded-md border border-sky-400/50 bg-sky-500/15 px-2 py-1.5 text-[11px] text-sky-200">
+                    <span className="truncate">
+                      装到：「{preferredParentNode.label ?? preferredParentNode.id}」
+                    </span>
+                    <button
+                      type="button"
+                      className="shrink-0 rounded px-1 text-[10px] underline hover:text-white"
+                      onClick={() => setPreferredParentId("")}
+                    >
+                      取消
+                    </button>
+                  </div>
+                )}
+
                 <Button
                   size="sm"
                   variant="outline"
                   className="h-8 w-full border-dashed border-primary/40 text-xs text-primary hover:bg-primary/10"
                   onClick={() => setCustomCreatorOpen(true)}
                 >
-                  <Plus /> 自定义几何零件 (13 类)
+                  <Plus /> 自定义几何零件
                 </Button>
-                <p className="text-[11px] text-muted-foreground">单击选位安装 · 双击自动吸合</p>
+                <p className="text-[11px] text-muted-foreground">点击选安装球 · 右上角 ＋ 直接吸合</p>
 
                 <div className="grid grid-cols-2 gap-2">
                   {filteredBlocks.map((blk) => {
                     const isArmed = armedItem?.kind === "block" && armedItem.id === blk.id;
                     return (
-                      <button
-                        key={blk.id}
-                        type="button"
-                        title={blk.subtitle}
-                        onClick={() => {
-                          if (session.assembly.nodes.length === 0) {
-                            quickAttachItem({ kind: "block", id: blk.id });
-                          } else if (preferredParentId) {
-                            quickAttachItem({ kind: "block", id: blk.id }, preferredParentId);
-                          } else {
-                            setArmedItem(isArmed ? null : { kind: "block", id: blk.id });
-                          }
-                        }}
-                        onDoubleClick={() => quickAttachItem({ kind: "block", id: blk.id })}
-                        className={`relative flex flex-col items-center gap-1.5 rounded-md border p-2.5 text-center transition-colors ${
-                          isArmed
-                            ? "border-primary bg-primary/15 ring-1 ring-primary"
-                            : "bg-background/50 hover:border-primary/40 hover:bg-accent/40"
-                        }`}
-                      >
-                        {blk.defaultJoint.type !== "fixed" && (
-                          <span className="absolute left-1.5 top-1.5 rounded bg-muted px-1 text-[10px] text-primary">
-                            {blk.defaultJoint.type === "slide" ? "滑" : "转"}
-                          </span>
-                        )}
-                        <SandboxBlockIcon shape={blk.spec.shape} finish={blk.spec.finish} blockId={blk.id} className="size-8" />
-                        <span className="line-clamp-2 text-xs font-medium leading-tight">{blk.name}</span>
-                      </button>
+                      <div key={blk.id} className="relative">
+                        <button
+                          type="button"
+                          title={blk.subtitle}
+                          onClick={() => {
+                            if (session.assembly.nodes.length === 0) {
+                              quickAttachItem({ kind: "block", id: blk.id });
+                            } else if (preferredParentId) {
+                              quickAttachItem({ kind: "block", id: blk.id }, preferredParentId);
+                            } else {
+                              setArmedItem(isArmed ? null : { kind: "block", id: blk.id });
+                            }
+                          }}
+                          onDoubleClick={() => quickAttachItem({ kind: "block", id: blk.id })}
+                          className={`flex h-full w-full flex-col items-center gap-1.5 rounded-md border p-2.5 text-center transition-colors ${
+                            isArmed
+                              ? "border-primary bg-primary/15 ring-1 ring-primary"
+                              : "bg-background/50 hover:border-primary/40 hover:bg-accent/40"
+                          }`}
+                        >
+                          {blk.defaultJoint.type !== "fixed" && (
+                            <span className="absolute left-1.5 top-1.5 rounded bg-muted px-1 text-[10px] text-primary">
+                              {blk.defaultJoint.type === "slide" ? "滑" : "转"}
+                            </span>
+                          )}
+                          <SandboxBlockIcon shape={blk.spec.shape} finish={blk.spec.finish} blockId={blk.id} className="size-8" />
+                          <span className="line-clamp-2 text-xs font-medium leading-tight">{blk.name}</span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={`直接安装 ${blk.name}`}
+                          title="自动寻找安装面并吸合"
+                          onClick={() => quickAttachItem({ kind: "block", id: blk.id })}
+                          className="absolute right-1 top-1 rounded border border-primary/30 bg-background/85 p-0.5 text-primary transition-colors hover:bg-primary hover:text-primary-foreground"
+                        >
+                          <Plus className="size-3" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
@@ -1061,71 +1219,81 @@ export default function SandboxBuilderStudio({
             )}
           </aside>
 
-          {/* CENTER PANE: 3D Assembly Viewport */}
-          <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden max-md:row-start-1 md:col-start-2 md:row-start-1">
-            {/* Top Floating Viewport Bar */}
-            <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex items-start justify-between gap-2">
-              <div className="pointer-events-auto flex max-w-xl flex-wrap items-center gap-1.5 rounded-full border border-primary/30 bg-[#101c1a]/92 px-3 py-1 text-xs text-foreground shadow-md backdrop-blur">
-                <span className="truncate">{viewportHudText}</span>
-                {armedItem && (
-                  <>
-                    <Button size="sm" className="h-5 px-2 text-[10px]" onClick={() => quickAttachItem(armedItem)}>
-                      <Zap className="size-3" /> 自动吸上
-                    </Button>
-                    <button
-                      type="button"
-                      className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
-                      onClick={() => {
-                        setArmedItem(null);
-                        setPreferredParentId("");
-                        setHoverHint("");
-                      }}
-                    >
-                      取消
-                    </button>
-                  </>
-                )}
-              </div>
-
-              <div className="pointer-events-auto flex shrink-0 items-center gap-1">
+          {/* CENTER PANE: Docked Toolbar + Unobstructed 3D Viewport */}
+          <main className="surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden max-md:row-start-1 md:col-start-2 md:row-start-1">
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-2 py-1.5">
+              <div className="flex flex-wrap items-center gap-1">
                 {session.history.length > 0 && (
-                  <Button size="sm" variant="secondary" className="h-7 px-2 text-xs shadow-md" onClick={undoBuild}>
+                  <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={undoBuild}>
                     <Undo2 className="size-3.5" /> 撤销
                   </Button>
                 )}
-                {session.assembly.nodes.length > 0 && (
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="h-7 px-2 text-xs shadow-md"
-                    onClick={() => startBlankCanvas("")}
-                  >
-                    清空
-                  </Button>
+                <Button
+                  size="sm"
+                  variant={explodePct > 0 ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  onClick={() => setExplodePct((v) => (v > 0 ? 0 : 55))}
+                >
+                  <Layers className="size-3.5" /> 爆炸
+                </Button>
+                {explodePct > 0 && (
+                  <div className="flex items-center gap-1 rounded border bg-background/60 px-1.5 py-0.5">
+                    <input
+                      type="range"
+                      aria-label="调整三维爆炸展开比例"
+                      min={0}
+                      max={100}
+                      step={5}
+                      value={explodePct}
+                      className="h-3 w-16 accent-primary"
+                      onChange={(e) => setExplodePct(Number(e.currentTarget.value))}
+                    />
+                    <span className="mono text-[10px] text-primary">{explodePct}%</span>
+                  </div>
                 )}
                 <Button
                   size="sm"
-                  variant={explodePct > 0 ? "default" : "secondary"}
-                  className="h-7 px-2 text-xs shadow-md"
-                  onClick={() => setExplodePct((v) => (v > 0 ? 0 : 55))}
-                >
-                  <Layers className="size-3.5" /> {explodePct > 0 ? "收拢" : "爆炸图"}
-                </Button>
-                <Button
-                  size="sm"
-                  variant={xrayMode ? "default" : "secondary"}
-                  className="h-7 px-2 text-xs shadow-md"
+                  variant={xrayMode ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
                   onClick={() => setXrayMode((v) => !v)}
                 >
                   <Eye className="size-3.5" /> 透视
                 </Button>
-                <Button size="sm" variant="secondary" className="h-7 px-2 text-xs shadow-md" onClick={() => setFitToken((n) => n + 1)}>
-                  <RotateCcw className="size-3.5" /> 居中
-                </Button>
                 <Button
                   size="sm"
-                  variant="secondary"
-                  className="hidden h-7 px-2 text-xs shadow-md md:inline-flex"
+                  variant={caliperMode ? "default" : "outline"}
+                  className="h-7 px-2 text-xs"
+                  disabled={session.assembly.nodes.length < 2}
+                  onClick={() => {
+                    setCaliperMode((prev) => {
+                      const next = !prev;
+                      setCaliperAnchorId(next ? selectedNodeId : "");
+                      return next;
+                    });
+                  }}
+                >
+                  <Ruler className="size-3.5" /> 卡尺
+                </Button>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-1">
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => setFitToken((n) => n + 1)}>
+                  <RotateCcw className="size-3.5" /> 居中
+                </Button>
+                {session.assembly.nodes.length > 0 && (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="h-7 px-2 text-xs text-muted-foreground hover:text-destructive"
+                    onClick={() => startBlankCanvas("")}
+                  >
+                    <Trash2 className="size-3.5" /> 清空
+                  </Button>
+                )}
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="hidden h-7 px-2 text-xs md:inline-flex"
                   aria-label={outlinerOpen ? "收起右侧结构与属性栏" : "展开右侧结构与属性栏"}
                   onClick={() => setOutlinerOpen((v) => !v)}
                 >
@@ -1134,34 +1302,70 @@ export default function SandboxBuilderStudio({
               </div>
             </div>
 
-            <SandboxViewport3D
-              workspace={session.workspace}
-              assembly={session.assembly}
-              mode={explodePct > 0 ? "explode" : "build"}
-              armedBlockId={armedItem?.kind === "block" ? armedItem.id : armedItem ? "table_plate" : null}
-              selectedNodeId={selectedNodeId}
-              preferredParentId={preferredParentId}
-              commands={session.commands}
-              explodePct={explodePct}
-              subtreeOnly={false}
-              showLeaders={explodePct > 0}
-              showLabels={explodePct > 0 || Boolean(selectedNodeId)}
-              worldTargets={[]}
-              fitRequestToken={fitToken}
-              onSelectNode={(id) => {
-                setSelectedNodeId(id);
-                setCustomWidthInput("");
-                setCustomMassInput("");
-                setThrusterDraftN("");
-                setCoupleTargetDraft("");
-              }}
-              onSnapBlock={(parentNodeId, parentMountId) => {
-                if (armedItem) applyModularInsert(armedItem, parentNodeId, parentMountId);
-              }}
-              onHoverSnapChange={setHoverHint}
-              xrayMode={xrayMode}
-              physicsHighlight={physicsHighlight}
-            />
+            <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
+              {viewportHudText && (
+                <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex justify-center">
+                  <div className="pointer-events-auto flex max-w-xl flex-wrap items-center gap-1.5 rounded-full border border-primary/35 bg-[#101c1a]/92 px-3 py-1 text-xs text-foreground shadow-md backdrop-blur">
+                    <span className="truncate">{viewportHudText}</span>
+                    {armedItem && (
+                      <>
+                        <Button size="sm" className="h-5 px-2 text-[10px]" onClick={() => quickAttachItem(armedItem)}>
+                          <Zap className="size-3" /> 一键吸上
+                        </Button>
+                        <button
+                          type="button"
+                          className="rounded px-1.5 py-0.5 text-[10px] text-muted-foreground hover:bg-muted"
+                          onClick={() => {
+                            setArmedItem(null);
+                            setPreferredParentId("");
+                            setHoverHint("");
+                          }}
+                        >
+                          取消
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <SandboxViewport3D
+                workspace={session.workspace}
+                assembly={session.assembly}
+                mode={explodePct > 0 ? "explode" : "build"}
+                armedBlockId={armedItem?.kind === "block" ? armedItem.id : armedItem ? "table_plate" : null}
+                selectedNodeId={selectedNodeId}
+                preferredParentId={preferredParentId}
+                commands={session.commands}
+                explodePct={explodePct}
+                subtreeOnly={false}
+                showLeaders={explodePct > 0}
+                showLabels={explodePct > 0 || Boolean(selectedNodeId)}
+                worldTargets={[]}
+                fitRequestToken={fitToken}
+                onSelectNode={(id) => {
+                  if (caliperMode) {
+                    if (!caliperAnchorId || (caliperAnchorId && selectedNodeId && caliperAnchorId !== selectedNodeId)) {
+                      setCaliperAnchorId(id);
+                      setSelectedNodeId("");
+                      return;
+                    }
+                  }
+                  setSelectedNodeId(id);
+                  setCustomWidthInput("");
+                  setCustomMassInput("");
+                  setThrusterDraftN("");
+                  setCoupleTargetDraft("");
+                }}
+                onSnapBlock={(parentNodeId, parentMountId) => {
+                  if (armedItem) applyModularInsert(armedItem, parentNodeId, parentMountId);
+                }}
+                onHoverSnapChange={setHoverHint}
+                xrayMode={xrayMode}
+                physicsHighlight={physicsHighlight}
+                interferingNodeIds={interferingNodeIds}
+                caliperOverlay={caliperOverlay}
+              />
 
             {/* Empty Canvas Helpful Overlay */}
             {session.assembly.nodes.length === 0 && !activeLabEval && (
@@ -1277,6 +1481,7 @@ export default function SandboxBuilderStudio({
                 </div>
               );
             })()}
+            </div>
           </main>
 
           {/* RIGHT PANE: Unified Structure & Inspector (No Sub-Tabs) */}
@@ -1309,7 +1514,7 @@ export default function SandboxBuilderStudio({
               </button>
             </div>
 
-            {/* 1-Line Live Physics Readiness Strip */}
+            {/* 1-Line Live Physics Readiness & Engineering Verification Strip */}
             {session.assembly.nodes.length > 0 && leadPhysicsSection && (
               <div
                 className={`shrink-0 rounded-md border px-2.5 py-1.5 text-[11px] ${
@@ -1320,15 +1525,26 @@ export default function SandboxBuilderStudio({
                       : "border-border bg-background/50 text-muted-foreground"
                 }`}
               >
-                <div className="flex items-center gap-1.5 font-medium">
-                  {leadPhysicsSection.status === "pass" ? (
-                    <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
-                  ) : leadPhysicsSection.status === "warn" ? (
-                    <AlertTriangle className="size-3.5 shrink-0 text-amber-300" />
-                  ) : (
-                    <Info className="size-3.5 shrink-0 text-sky-300" />
+                <div className="flex items-center justify-between gap-1.5 font-medium">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {leadPhysicsSection.status === "pass" ? (
+                      <CheckCircle2 className="size-3.5 shrink-0 text-emerald-400" />
+                    ) : leadPhysicsSection.status === "warn" ? (
+                      <AlertTriangle className="size-3.5 shrink-0 text-amber-300" />
+                    ) : (
+                      <Info className="size-3.5 shrink-0 text-sky-300" />
+                    )}
+                    <span className="truncate">{leadPhysicsSection.title}</span>
+                  </div>
+                  {(assemblyAnalysis.joints.length > 0 || assemblyAnalysis.interferences.length > 0) && (
+                    <button
+                      type="button"
+                      className="shrink-0 rounded border border-current/25 px-1.5 py-0.5 text-[10px] hover:bg-background/40"
+                      onClick={() => setSizingOpen(true)}
+                    >
+                      选型校核
+                    </button>
                   )}
-                  <span className="truncate">{leadPhysicsSection.title}</span>
                 </div>
                 {leadPhysicsSection.status === "warn" && (
                   <p className="mt-1 leading-snug text-amber-200/90">{leadPhysicsSection.explanation}</p>
@@ -1397,7 +1613,10 @@ export default function SandboxBuilderStudio({
             {selectedSolved && selectedRawNode && (
               <div className="max-h-[52%] shrink-0 space-y-2 overflow-y-auto border-t pt-2.5 text-xs">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-semibold text-primary">调整 · {selectedSolved.label}</span>
+                  <span className="truncate font-semibold text-primary">
+                    {selectedSolved.label}
+                    {physicsModel.selectedNodeMath ? ` (${physicsModel.selectedNodeMath.massKg}kg)` : ""}
+                  </span>
                   <button type="button" aria-label="关闭零件编辑" onClick={() => setSelectedNodeId("")}>
                     <X className="size-3.5 text-muted-foreground hover:text-foreground" />
                   </button>
@@ -1485,9 +1704,9 @@ export default function SandboxBuilderStudio({
                       mutateSelectedNode(selectedRawNode.id, { jointType: e.target.value as "fixed" | "slide" | "hinge" })
                     }
                   >
-                    <option value="fixed">fixed（刚性固定）</option>
-                    <option value="slide">slide（直线滑动）</option>
-                    <option value="hinge">hinge（旋转关节）</option>
+                    <option value="fixed">固定连接（不动）</option>
+                    <option value="slide">直线滑动（平动）</option>
+                    <option value="hinge">旋转关节（铰链）</option>
                   </select>
                 )}
 
@@ -1562,7 +1781,7 @@ export default function SandboxBuilderStudio({
                     {selectedPart && selectedPart.joint.type !== "fixed" && (
                       <div className="space-y-1 rounded border bg-background/50 p-1.5">
                         <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                          <span>从动耦合 (coupledTo)</span>
+                          <span>联动跟转（主从传动比）</span>
                           {selectedRawNode.coupledTo && (
                             <button
                               type="button"
@@ -1900,6 +2119,16 @@ export default function SandboxBuilderStudio({
         </Suspense>
       )}
 
+      {/* Stage 4: L3 Industrial Multi-Physics Coupled Workbench */}
+      {stage === "l3" && (
+        <L3MultiphysicsBench
+          key={l3Domain}
+          initialDomain={l3Domain}
+          onInspect3DCutaway={handleInspectL3Cutaway}
+          onSimulate3DMujoco={handleSimulateL3Mujoco}
+        />
+      )}
+
       {/* Saved Works Library Modal */}
       <Dialog open={libraryOpen} onOpenChange={setLibraryOpen}>
         <DialogContent className="max-h-[86dvh] overflow-y-auto sm:max-w-lg">
@@ -1970,6 +2199,171 @@ export default function SandboxBuilderStudio({
                   </div>
                 ))
               )}
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+
+      {/* 3D Assembly Joint Load Envelope & OBB Interference Modal */}
+      <Dialog open={sizingOpen} onOpenChange={setSizingOpen}>
+        <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-4xl">
+          <DialogHeader>
+            <DialogTitle>
+              三维装配工程校核 · 关节轴荷包络与空间干涉（整机 {assemblyAnalysis.totalMassKg.toFixed(2)} kg · 质心{" "}
+              {assemblyAnalysis.comMm.map((v) => v.toFixed(0)).join(", ")} mm）
+            </DialogTitle>
+            <DialogDescription>
+              自动递归统计各主动轴的下级携载质量、全行程多姿态转动惯量包络 [J_min, J_max]、重力矩与断电抱闸需求，并执行 15 轴 OBB 空间干涉检测。
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-3.5 text-xs">
+            {/* Interference Status Card */}
+            {assemblyAnalysis.interferences.length === 0 ? (
+              <div className="flex items-center justify-between gap-2 rounded-md border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-emerald-200">
+                <span className="flex items-center gap-1.5 font-medium">
+                  <CheckCircle2 className="size-4 shrink-0" />
+                  三维有向包围盒（OBB SAT）自检通过：当前姿态无零件空间干涉穿透
+                </span>
+                <span className="mono text-[11px] opacity-80">{session.assembly.nodes.length} 件已检</span>
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-md border border-rose-500/45 bg-rose-500/10 p-3">
+                <p className="flex items-center gap-1.5 font-semibold text-rose-200">
+                  <AlertTriangle className="size-4 shrink-0" />
+                  检测到 {assemblyAnalysis.interferences.length} 组非相邻刚体空间干涉（已在 3D 视口标红）
+                </p>
+                <div className="grid gap-1.5 sm:grid-cols-2">
+                  {assemblyAnalysis.interferences.map((it) => (
+                    <button
+                      key={`${it.nodeA}__${it.nodeB}`}
+                      type="button"
+                      onClick={() => {
+                        setSelectedNodeId(it.nodeB);
+                        setSizingOpen(false);
+                      }}
+                      className="flex items-center justify-between gap-2 rounded border border-rose-400/30 bg-background/80 px-2.5 py-1.5 text-left hover:border-rose-400"
+                    >
+                      <span className="truncate font-medium text-foreground">
+                        {it.labelA} ↔ {it.labelB}
+                      </span>
+                      <span className="mono shrink-0 text-[11px] text-rose-300">穿透 {it.penetrationMm.toFixed(1)} mm</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Joint Envelope & Servo Sizing Table */}
+            {assemblyAnalysis.joints.length === 0 ? (
+              <p className="rounded border border-dashed p-4 text-center text-muted-foreground">
+                当前装配尚无主动可动关节（仅含固定结构件）。添加直线滑台、旋转关节或伺服电机后将自动计算轴荷包络。
+              </p>
+            ) : (
+              <div className="max-h-80 overflow-y-auto rounded border">
+                <table className="w-full text-left">
+                  <thead className="border-b bg-muted/40 text-[11px] text-muted-foreground">
+                    <tr>
+                      <th className="p-2">主动关节 / 轴向</th>
+                      <th className="p-2">下级携载质量</th>
+                      <th className="p-2">折算惯量包络 (×10⁻⁴ kg·m²)</th>
+                      <th className="p-2">重力负载 / 抱闸</th>
+                      <th className="p-2">推荐伺服与减速比</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y">
+                    {assemblyAnalysis.joints.map((j) => {
+                      const jMinE4 = j.minReflectedInertiaKgM2 * 1e4;
+                      const jMaxE4 = j.maxReflectedInertiaKgM2 * 1e4;
+                      const inertiaSpanText =
+                        Math.abs(jMaxE4 - jMinE4) < 0.005
+                          ? jMaxE4.toFixed(3)
+                          : `${jMinE4.toFixed(3)} ~ ${jMaxE4.toFixed(3)}`;
+                      return (
+                        <tr key={j.nodeId}>
+                          <td className="p-2">
+                            <div className="font-medium text-foreground">{j.label}</div>
+                            <div className="mono text-[10px] text-muted-foreground">
+                              {j.jointType === "slide"
+                                ? `直线轴 · 导程 ${j.screwLeadMmPerRev ?? 8} mm`
+                                : `回转副 · [${j.range[0]}°, ${j.range[1]}°]`}
+                            </div>
+                          </td>
+                          <td className="mono p-2 text-[11px]">
+                            <span className="font-semibold text-foreground">{j.carriedMassKg.toFixed(2)} kg</span>
+                            <span className="ml-1 text-[10px] text-muted-foreground">({j.carriedNodeIds.length}件)</span>
+                          </td>
+                          <td className="mono p-2 text-[11px]">
+                            <div>{inertiaSpanText}</div>
+                            {j.currentInertiaRatio !== null && (
+                              <div className="text-[10px] text-sky-300">当前 λ = {j.currentInertiaRatio.toFixed(2)}</div>
+                            )}
+                          </td>
+                          <td className="p-2 text-[11px]">
+                            <div className="mono">
+                              {j.jointType === "slide"
+                                ? `${j.maxGravityForceN.toFixed(1)} N`
+                                : `${j.maxGravityTorqueNm.toFixed(3)} N·m`}
+                            </div>
+                            {j.requiresHoldingBrake ? (
+                              <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-medium text-amber-200">
+                                必配断电抱闸
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-muted-foreground">常规无抱闸</span>
+                            )}
+                          </td>
+                          <td className="p-2">
+                            <div className="font-medium text-emerald-300">{j.recommendation.modelLabel}</div>
+                            <div className="text-[10px] text-muted-foreground">{j.recommendation.summary}</div>
+                            {j.currentMotorNodeId && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="mt-1 h-6 px-2 text-[10px]"
+                                onClick={() =>
+                                  mutateSelectedNode(j.currentMotorNodeId!, {
+                                    vendorPresetId: j.recommendation.presetId,
+                                  })
+                                }
+                              >
+                                套用至关联电机
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={assemblyAnalysis.joints.length === 0}
+                onClick={() =>
+                  downloadBlob(
+                    formatAssemblyKinematicsCppHeader(session.assembly, assemblyAnalysis),
+                    `${session.assembly.id}_kinematics_envelope.hpp`,
+                    "text/x-c++hdr;charset=utf-8",
+                  )
+                }
+              >
+                <Download /> 导出 C++20 运动学与轴荷头文件 (.hpp)
+              </Button>
+              <Button
+                size="sm"
+                disabled={session.assembly.nodes.length === 0}
+                onClick={() => {
+                  setSizingOpen(false);
+                  launchClosedLoopTwin();
+                }}
+              >
+                <Sparkles /> 带真实轴荷转入多轴 Modelica 闭环台 →
+              </Button>
             </div>
           </div>
         </DialogContent>

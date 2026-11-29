@@ -1,6 +1,11 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { Activity, Cable, CheckCircle2, ChevronDown, CopyPlus, Download, FolderInput, Layers, Pause, Play, RefreshCw, Save, ShieldAlert, SlidersHorizontal, Wrench } from "lucide-react";
+import { Activity, Cable, CheckCircle2, ChevronDown, Code, CopyPlus, Download, FolderInput, Layers, Pause, Play, RefreshCw, Save, ShieldAlert, SlidersHorizontal, Wrench } from "lucide-react";
 import { Link } from "react-router";
+import {
+  deriveControllerCommissioningPack,
+  formatCppCommissioningHeader,
+  OMG_CYCLIC_BUS_HEADER_SOURCE,
+} from "@contracts/cyclic-bus";
 import { studioHref } from "@contracts/studio-navigation";
 import { buildComposableFeedModuleTemplate, mapSystemTraceFrameToCommands } from "@contracts/articulated-kinematics";
 import {
@@ -131,6 +136,11 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
   const readiness = useMemo(
     () => (draft ? evaluateSystemReadiness(workspace, draft) : null),
     [workspace, draft],
+  );
+
+  const commissioningPack = useMemo(
+    () => (readiness?.resolved ? deriveControllerCommissioningPack(workspace, readiness.resolved) : null),
+    [workspace, readiness?.resolved],
   );
 
   const devicePendingItems = useMemo(() => {
@@ -573,6 +583,33 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                 <DropdownMenuItem onSelect={addReusedAxis}>
                   <CopyPlus />复用单轴扩展多轴
                 </DropdownMenuItem>
+                {commissioningPack && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        downloadBlob(
+                          formatCppCommissioningHeader(commissioningPack),
+                          `${draft.id}_axes_config.hpp`,
+                          "text/x-c++hdr;charset=utf-8",
+                        )
+                      }
+                    >
+                      <Code />导出 C++ 轴参配置头文件 (.hpp)
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() =>
+                        downloadBlob(
+                          OMG_CYCLIC_BUS_HEADER_SOURCE,
+                          "omg_cyclic_bus.h",
+                          "text/x-chdr;charset=utf-8",
+                        )
+                      }
+                    >
+                      <Download />下载 CiA 402 总线契约 (omg_cyclic_bus.h)
+                    </DropdownMenuItem>
+                  </>
+                )}
                 {trace && (
                   <>
                     <DropdownMenuSeparator />
@@ -812,14 +849,17 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                 <p className="mono text-[11px] text-muted-foreground">轴向推力 {inspectAxisLive.axialForceN.toFixed(1)} N</p>
               </div>
               <div className="surface-inset p-2.5">
-                <p className="text-[11px] text-muted-foreground">限位保护与状态</p>
+                <p className="text-[11px] text-muted-foreground">限位与探针锁存 (0x60BA)</p>
                 <p className={`mt-0.5 text-sm font-semibold ${inspectAxisLive.stopLatched ? "text-amber-400" : "text-emerald-400"}`}>
-                  {inspectAxisLive.stopLatched ? "急停锁存生效" : "闭环运行跟踪"}
+                  {inspectAxisLive.stopLatched ? "急停锁存生效" : "CiA 402 闭环跟踪"}
                 </p>
-                <p className="text-[11px] text-muted-foreground">
+                <p className="mono text-[11px] text-muted-foreground">
+                  {inspectAxis.touchProbeLatchedMm !== null && inspectAxis.touchProbeLatchedMm !== undefined
+                    ? `探针 ${inspectAxis.touchProbeLatchedMm.toFixed(3)} mm · `
+                    : ""}
                   {inspectAxis.stopTriggeredAtMs !== null
-                    ? `触发于 ${inspectAxis.stopTriggeredAtMs} ms (${inspectAxis.stopTriggerPositionMm?.toFixed(2)} mm · 滑行 ${(inspectAxis.brakingDistanceMm ?? 0).toFixed(2)} mm)`
-                    : "全程未触及限位"}
+                    ? `急停 ${inspectAxis.stopTriggeredAtMs} ms (滑行 ${(inspectAxis.brakingDistanceMm ?? 0).toFixed(2)} mm)`
+                    : "全程未触限位"}
                 </p>
               </div>
             </div>
@@ -831,10 +871,23 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
               {inspectAxis && (
                 <AxisTracePlot
                   trace={trace}
+                  draft={draft}
                   axisId={inspectAxis.axisId}
                   activeTimeMs={activeFrame.timeMs}
                   stopTriggeredAtMs={inspectAxis.stopTriggeredAtMs}
+                  touchProbeLatchedMm={inspectAxis.touchProbeLatchedMm ?? null}
                   overlayPoints={primaryComparison?.axisId === inspectAxis.axisId ? primaryComparison.overlayPoints : undefined}
+                  onScrubTimeMs={(targetMs) => {
+                    setPlaying(false);
+                    const nearest = trace.frames.reduce(
+                      (bestIdx, f, idx) =>
+                        Math.abs(f.timeMs - targetMs) < Math.abs(trace.frames[bestIdx].timeMs - targetMs)
+                          ? idx
+                          : bestIdx,
+                      0,
+                    );
+                    setFrameIndex(nearest);
+                  }}
                 />
               )}
               <div className="grid gap-1.5">
@@ -933,12 +986,20 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
             {draft.axes.map((axis, idx) => {
               const ctrl = draft.controllers.find((c) => c.axisId === axis.id)!;
               const badge = provenanceBadge(axis.provenance);
+              const commAxis = commissioningPack?.axes[idx];
               return (
                 <div key={axis.id} className="space-y-2.5 rounded-md border bg-background/60 p-3 text-xs">
                   <div className="flex items-center justify-between gap-2 border-b pb-2">
                     <span className="font-semibold text-foreground">{axis.name}</span>
                     <span className={`rounded px-1.5 py-0.5 text-[11px] font-medium ${badge.cls}`}>{badge.label}</span>
                   </div>
+                  {commAxis && (
+                    <div className="mono grid grid-cols-3 gap-1.5 rounded border border-primary/20 bg-primary/[0.04] px-2.5 py-1.5 text-[10.5px] text-muted-foreground">
+                      <span>惯量比 λ = <strong className="text-foreground">{commAxis.inertiaRatio.toFixed(2)}</strong></span>
+                      <span>当量 <strong className="text-foreground">{Math.round(commAxis.countsPerMm).toLocaleString("zh-CN")}</strong> p/mm</span>
+                      <span>安全 a_max <strong className="text-foreground">{(commAxis.maxSafeAccelerationMmS2 / 1000).toFixed(2)}</strong> m/s²</span>
+                    </div>
+                  )}
                   <div className="grid gap-2.5 sm:grid-cols-2">
                     <label>
                       <span className="field-label">伺服驱动器</span>
@@ -1306,8 +1367,14 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                     className="flex w-full items-center justify-between gap-2 rounded border bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
                     onClick={() => {
                       setPlaying(false);
-                      const fIdx = trace.frames.findIndex((f) => f.timeMs === ev.timeMs);
-                      if (fIdx >= 0) setFrameIndex(fIdx);
+                      const nearestIdx = trace.frames.reduce(
+                        (best, f, idx) =>
+                          Math.abs(f.timeMs - ev.timeMs) < Math.abs(trace.frames[best].timeMs - ev.timeMs)
+                            ? idx
+                            : best,
+                        0,
+                      );
+                      setFrameIndex(nearestIdx);
                     }}
                   >
                     <span className="mono shrink-0 font-semibold text-primary">{ev.timeMs} ms</span>
@@ -1324,103 +1391,271 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
   );
 }
 
-function AxisTracePlot({ trace, axisId, activeTimeMs, stopTriggeredAtMs, overlayPoints }: {
+type ScopeChannelMode = "position" | "velocity_error" | "torque";
+
+function AxisTracePlot({
+  trace,
+  draft,
+  axisId,
+  activeTimeMs,
+  stopTriggeredAtMs,
+  touchProbeLatchedMm,
+  overlayPoints,
+  onScrubTimeMs,
+}: {
   trace: RuntimeTrace;
+  draft: TwinSystemAssembly;
   axisId: string;
   activeTimeMs: number;
   stopTriggeredAtMs: number | null;
+  touchProbeLatchedMm: number | null;
   overlayPoints?: readonly { readonly timeMs: number; readonly measPositionMm: number }[];
+  onScrubTimeMs?: (timeMs: number) => void;
 }) {
+  const [channelMode, setChannelMode] = useState<ScopeChannelMode>("position");
   const frames = trace.frames;
   if (frames.length < 2) return null;
-  const w = 640, h = 230, padL = 48, padR = 16, padT = 18, padB = 30;
-  const innerW = w - padL - padR, innerH = h - padT - padB;
-  const posVals = [
-    ...frames.flatMap((f) => [f.axes[axisId].commandMm, f.axes[axisId].positionMm]),
-    ...(overlayPoints?.map((p) => p.measPositionMm) ?? []),
+
+  const axisSensors = draft.sensors.filter((s) => s.axisId === axisId);
+  const logicLanes: Array<{ id: string; label: string; color: string; sample: (f: RuntimeTrace["frames"][number]) => boolean }> = [
+    ...axisSensors.slice(0, 2).map((s) => ({
+      id: `sensor-${s.id}`,
+      label: `传感器 ${s.name}`,
+      color: "#fbbf24",
+      sample: (f: RuntimeTrace["frames"][number]) => Boolean(f.sensorTriggered[s.id]),
+    })),
+    ...draft.diChannels.slice(0, 2).map((d) => ({
+      id: `di-${d.id}`,
+      label: `滤波 ${d.name}`,
+      color: "#38bdf8",
+      sample: (f: RuntimeTrace["frames"][number]) => Boolean(f.diState[d.id]),
+    })),
+    {
+      id: `stop-${axisId}`,
+      label: "急停锁存 (QuickStop)",
+      color: "#fb7185",
+      sample: (f: RuntimeTrace["frames"][number]) => Boolean(f.axes[axisId]?.stopLatched),
+    },
   ];
-  const minP = Math.min(...posVals, 0), maxP = Math.max(...posVals, 1);
+
+  const w = 640;
+  const analogH = 162;
+  const padL = 52;
+  const padR = 16;
+  const padT = 16;
+  const laneGap = 18;
+  const logicTop = padT + analogH + 16;
+  const logicTotalH = logicLanes.length * laneGap;
+  const padB = 26;
+  const h = logicTop + logicTotalH + padB;
+  const innerW = w - padL - padR;
+
+  const primarySeries = frames.map((f) => {
+    const ax = f.axes[axisId];
+    if (channelMode === "velocity_error") return ax.velocityMmS;
+    if (channelMode === "torque") return ax.motorTorqueNm;
+    return ax.positionMm;
+  });
+  const secondarySeries = frames.map((f) => {
+    const ax = f.axes[axisId];
+    if (channelMode === "velocity_error") return (ax.followingErrorMm ?? ax.positionMm - ax.commandMm) * 10;
+    if (channelMode === "torque") return ax.axialForceN * 0.01;
+    return ax.commandMm;
+  });
+
+  const allVals = [
+    ...primarySeries,
+    ...secondarySeries,
+    ...(channelMode === "position" ? (overlayPoints?.map((p) => p.measPositionMm) ?? []) : []),
+  ];
+  const rawMin = Math.min(...allVals, 0);
+  const rawMax = Math.max(...allVals, channelMode === "torque" ? 0.2 : 1);
+  const margin = Math.max(1e-4, (rawMax - rawMin) * 0.06);
+  const minP = rawMin - margin;
+  const maxP = rawMax + margin;
   const spanP = Math.max(1e-6, maxP - minP);
   const totalMs = Math.max(1, trace.durationMs);
+
   const xAt = (t: number) => padL + (t / totalMs) * innerW;
-  const yAt = (p: number) => padT + innerH - ((p - minP) / spanP) * innerH;
-  const step = Math.max(1, Math.floor(frames.length / 220));
-  const sampled = frames.filter((_, idx) => idx % step === 0 || idx === frames.length - 1);
-  const cmdPath = sampled.map((f, i) => `${i ? "L" : "M"}${xAt(f.timeMs).toFixed(1)},${yAt(f.axes[axisId].commandMm).toFixed(1)}`).join("");
-  const posPath = sampled.map((f, i) => `${i ? "L" : "M"}${xAt(f.timeMs).toFixed(1)},${yAt(f.axes[axisId].positionMm).toFixed(1)}`).join("");
-  const measPath = overlayPoints && overlayPoints.length > 1
-    ? overlayPoints.map((p, i) => `${i ? "L" : "M"}${xAt(p.timeMs).toFixed(1)},${yAt(p.measPositionMm).toFixed(1)}`).join("")
-    : "";
+  const yAt = (v: number) => padT + analogH - ((v - minP) / spanP) * analogH;
+  const step = Math.max(1, Math.floor(frames.length / 240));
+  const sampledIdx = frames
+    .map((_, idx) => idx)
+    .filter((idx) => idx % step === 0 || idx === frames.length - 1);
+
+  const secondaryPath = sampledIdx
+    .map((idx, i) => `${i ? "L" : "M"}${xAt(frames[idx].timeMs).toFixed(1)},${yAt(secondarySeries[idx]).toFixed(1)}`)
+    .join("");
+  const primaryPath = sampledIdx
+    .map((idx, i) => `${i ? "L" : "M"}${xAt(frames[idx].timeMs).toFixed(1)},${yAt(primarySeries[idx]).toFixed(1)}`)
+    .join("");
+  const measPath =
+    channelMode === "position" && overlayPoints && overlayPoints.length > 1
+      ? overlayPoints.map((p, i) => `${i ? "L" : "M"}${xAt(p.timeMs).toFixed(1)},${yAt(p.measPositionMm).toFixed(1)}`).join("")
+      : "";
+
+  const probeEvent = trace.events.find((e) => e.channel === `probe:${axisId}.latched`);
   const cursorX = xAt(activeTimeMs);
-  const activePos = frames.find((f) => f.timeMs === activeTimeMs)?.axes[axisId]?.positionMm;
-  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => minP + r * spanP);
+  const activeFrameIdx = frames.findIndex((f) => f.timeMs === activeTimeMs);
+  const activeVal = activeFrameIdx >= 0 ? primarySeries[activeFrameIdx] : undefined;
+  const yTicks = [0, 0.5, 1].map((r) => minP + r * spanP);
   const xTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(r * totalMs));
+
+  const unitSuffix = channelMode === "torque" ? "N·m" : channelMode === "velocity_error" ? "mm/s" : "mm";
 
   return (
     <div className="surface-inset p-3">
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex flex-wrap items-center gap-3 text-[11px] text-muted-foreground">
-          <span className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-sky-400" />Modelica 闭环反馈 (mm)
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div role="group" aria-label="示波器通道切换" className="flex flex-wrap items-center gap-1 rounded border bg-background/60 p-0.5">
+          {(
+            [
+              { id: "position", label: "位置与指令" },
+              { id: "velocity_error", label: "速度与跟随误差" },
+              { id: "torque", label: "转矩与推力" },
+            ] as const
+          ).map((tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              onClick={() => setChannelMode(tab.id)}
+              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                channelMode === tab.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-muted-foreground">
+          <span className="inline-flex items-center gap-1">
+            <span className="h-0.5 w-3.5 bg-sky-400" />
+            {channelMode === "position" ? "实际位移" : channelMode === "velocity_error" ? "进给速度" : "电磁转矩"}
           </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span className="w-4 border-t-2 border-dashed border-slate-400" />控制指令
+          <span className="inline-flex items-center gap-1">
+            <span className="w-3.5 border-t-2 border-dashed border-slate-400" />
+            {channelMode === "position" ? "CSP 指令" : channelMode === "velocity_error" ? "跟随误差×10" : "轴向推力×0.01"}
           </span>
           {measPath && (
-            <span className="inline-flex items-center gap-1.5">
-              <span className="h-0.5 w-4 bg-emerald-400" />实测录波
+            <span className="inline-flex items-center gap-1">
+              <span className="h-0.5 w-3.5 bg-emerald-400" />实测录波
             </span>
           )}
         </div>
-        <span className="mono text-[11px] text-muted-foreground">{minP.toFixed(1)} ~ {maxP.toFixed(1)} mm</span>
       </div>
-      <svg viewBox={`0 0 ${w} ${h}`} className="h-56 w-full select-none">
+
+      <svg
+        viewBox={`0 0 ${w} ${h}`}
+        className="w-full cursor-crosshair select-none"
+        onClick={(e) => {
+          if (!onScrubTimeMs) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+          const ratio = Math.max(0, Math.min(1, (svgX - padL) / innerW));
+          onScrubTimeMs(ratio * totalMs);
+        }}
+      >
         {yTicks.map((val, idx) => {
           const y = yAt(val);
           return (
             <g key={idx}>
               <line x1={padL} y1={y} x2={w - padR} y2={y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 3" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="10" fill="currentColor" fillOpacity={0.55}>
-                {val.toFixed(1)}
+              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="currentColor" fillOpacity={0.6}>
+                {val.toFixed(channelMode === "torque" ? 2 : 1)} {idx === 2 ? unitSuffix : ""}
               </text>
             </g>
           );
         })}
+
         {xTicks.map((ms, idx) => {
           const x = xAt(ms);
           return (
             <g key={idx}>
-              <line x1={x} y1={padT} x2={x} y2={padT + innerH} stroke="currentColor" strokeOpacity={0.08} />
-              <text x={x} y={padT + innerH + 15} textAnchor="middle" fontSize="10" fill="currentColor" fillOpacity={0.55}>
+              <line x1={x} y1={padT} x2={x} y2={logicTop + logicTotalH} stroke="currentColor" strokeOpacity={0.08} />
+              <text x={x} y={logicTop + logicTotalH + 16} textAnchor="middle" fontSize="10" fill="currentColor" fillOpacity={0.55}>
                 {ms} ms
               </text>
             </g>
           );
         })}
-        <line x1={padL} y1={padT + innerH} x2={w - padR} y2={padT + innerH} stroke="currentColor" strokeOpacity={0.25} />
-        <line x1={padL} y1={padT} x2={padL} y2={padT + innerH} stroke="currentColor" strokeOpacity={0.25} />
+
+        <line x1={padL} y1={padT + analogH} x2={w - padR} y2={padT + analogH} stroke="currentColor" strokeOpacity={0.25} />
+        <line x1={padL} y1={padT} x2={padL} y2={logicTop + logicTotalH} stroke="currentColor" strokeOpacity={0.25} />
+
+        {/* Analog Traces */}
+        <path d={secondaryPath} fill="none" stroke="#94a3b8" strokeDasharray="4 3" strokeWidth={1.5} />
+        <path d={primaryPath} fill="none" stroke="#38bdf8" strokeWidth={2.2} />
+        {measPath && <path d={measPath} fill="none" stroke="#34d399" strokeWidth={1.8} strokeDasharray="2 2" />}
+
+        {/* TouchProbe Sub-Millisecond Marker */}
+        {probeEvent && (
+          <g>
+            <line
+              x1={xAt(probeEvent.timeMs)}
+              y1={padT}
+              x2={xAt(probeEvent.timeMs)}
+              y2={logicTop + logicTotalH}
+              stroke="#a78bfa"
+              strokeDasharray="2 2"
+              strokeWidth={1.2}
+            />
+            {touchProbeLatchedMm !== null && (
+              <text x={Math.max(padL + 4, xAt(probeEvent.timeMs) - 96)} y={padT + 23} fontSize="9.5" fill="#c4b5fd">
+                探针 {touchProbeLatchedMm.toFixed(2)}mm
+              </text>
+            )}
+          </g>
+        )}
+
+        {/* QuickStop Trigger Marker */}
         {stopTriggeredAtMs !== null && (
           <g>
             <line
               x1={xAt(stopTriggeredAtMs)}
               y1={padT}
               x2={xAt(stopTriggeredAtMs)}
-              y2={padT + innerH}
+              y2={logicTop + logicTotalH}
               stroke="#fb7185"
               strokeDasharray="4 3"
               strokeWidth={1.3}
             />
-            <text x={Math.min(xAt(stopTriggeredAtMs) + 4, w - 70)} y={padT + 11} fontSize="10" fill="#fda4af">
-              限位急停 {stopTriggeredAtMs}ms
+            <text x={Math.min(xAt(stopTriggeredAtMs) + 4, w - 76)} y={padT + 11} fontSize="9.5" fill="#fda4af">
+              急停 {stopTriggeredAtMs}ms
             </text>
           </g>
         )}
-        <path d={cmdPath} fill="none" stroke="#94a3b8" strokeDasharray="4 3" strokeWidth={1.6} />
-        <path d={posPath} fill="none" stroke="#38bdf8" strokeWidth={2.4} />
-        {measPath && <path d={measPath} fill="none" stroke="#34d399" strokeWidth={1.8} strokeDasharray="2 2" />}
-        <line x1={cursorX} y1={padT} x2={cursorX} y2={padT + innerH} stroke="#f59e0b" strokeWidth={1.5} />
-        {activePos !== undefined && (
-          <circle cx={cursorX} cy={yAt(activePos)} r={4} fill="#f59e0b" stroke="#0b100e" strokeWidth={1.5} />
+
+        {/* Synchronized Discrete Logic Analyzer Lanes */}
+        {logicLanes.map((lane, lIdx) => {
+          const baseY = logicTop + (lIdx + 1) * laneGap - 3;
+          const highY = baseY - 10;
+          let dPath = "";
+          for (let i = 0; i < sampledIdx.length; i++) {
+            const f = frames[sampledIdx[i]];
+            const x = xAt(f.timeMs);
+            const y = lane.sample(f) ? highY : baseY;
+            if (i === 0) {
+              dPath += `M${x.toFixed(1)},${y.toFixed(1)}`;
+            } else {
+              const prevY = lane.sample(frames[sampledIdx[i - 1]]) ? highY : baseY;
+              if (prevY !== y) dPath += `L${x.toFixed(1)},${prevY.toFixed(1)}`;
+              dPath += `L${x.toFixed(1)},${y.toFixed(1)}`;
+            }
+          }
+          return (
+            <g key={lane.id}>
+              <line x1={padL} y1={baseY} x2={w - padR} y2={baseY} stroke="currentColor" strokeOpacity={0.1} />
+              <text x={padL + 4} y={baseY - 2} fontSize="9" fill="currentColor" fillOpacity={0.55}>
+                {lane.label}
+              </text>
+              <path d={dPath} fill="none" stroke={lane.color} strokeWidth={1.6} />
+            </g>
+          );
+        })}
+
+        {/* Time Scrub Cursor */}
+        <line x1={cursorX} y1={padT} x2={cursorX} y2={logicTop + logicTotalH} stroke="#f59e0b" strokeWidth={1.5} />
+        {activeVal !== undefined && (
+          <circle cx={cursorX} cy={yAt(activeVal)} r={3.8} fill="#f59e0b" stroke="#0b100e" strokeWidth={1.5} />
         )}
       </svg>
     </div>

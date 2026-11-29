@@ -6,11 +6,21 @@ import {
   Code,
   Compass,
   Download,
+  Gamepad2,
+  GitCompareArrows,
   Pause,
   Play,
   RotateCcw,
+  ShieldCheck,
+  Wind,
+  X,
 } from "lucide-react";
-import type { ImportedModelInfo, ImportedRunSettings, ImportedSample } from "@contracts/imported-physics";
+import type {
+  ClosedLoopStabilizerConfig,
+  ImportedModelInfo,
+  ImportedRunSettings,
+  ImportedSample,
+} from "@contracts/imported-physics";
 import type { MechanicalAssembly } from "@contracts/mechanical-assembly";
 import {
   ARENA_PRESETS,
@@ -41,6 +51,14 @@ interface LoadedSimState {
   readonly runUsed: ImportedRunSettings;
 }
 
+interface BaselineRunSnapshot {
+  readonly label: string;
+  readonly pointsM: ReadonlyArray<readonly [number, number, number]>;
+  readonly deltaXMm: number;
+  readonly deltaZMm: number;
+  readonly peakZMm: number;
+}
+
 function fmtDisplacement(mm: number): string {
   const sign = mm >= 0 ? "+" : "-";
   const abs = Math.abs(mm);
@@ -58,16 +76,27 @@ export default function MujocoSandboxArena({
   const [arenaOverride, setArenaOverride] = useState<ArenaPresetId | null>(null);
   const [mobilityOverride, setMobilityOverride] = useState<"fixed" | "free" | null>(null);
   const [manualCtrls, setManualCtrls] = useState<number[] | null>(null);
+  const [controlMode, setControlMode] = useState<"batch" | "live">("batch");
+  const [stabilizerMode, setStabilizerMode] = useState<ClosedLoopStabilizerConfig["mode"]>("off");
+  const [targetAltM, setTargetAltM] = useState(1.1);
+  const [showContacts, setShowContacts] = useState(true);
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
   const [errorMsg, setErrorMsg] = useState("");
   const [simState, setSimState] = useState<LoadedSimState | null>(null);
+  const [liveTrail, setLiveTrail] = useState<ImportedSample[]>([]);
   const [frameIdx, setFrameIdx] = useState(0);
   const [playing, setPlaying] = useState(true);
   const [focusToken, setFocusToken] = useState(1);
   const [xmlOpen, setXmlOpen] = useState(false);
+  const [baseline, setBaseline] = useState<BaselineRunSnapshot | null>(null);
+  const [perturbRemainFrames, setPerturbRemainFrames] = useState(0);
 
   const engineRef = useRef<ImportedPhysics | null>(null);
+  const pressedKeysRef = useRef<Set<string>>(new Set());
+  const perturbFramesRef = useRef(0);
+  const sliderValuesRef = useRef<number[]>([]);
+  const stabilizerRef = useRef<ClosedLoopStabilizerConfig>({ mode: "off" });
 
   const isEmpty = currentAssembly.nodes.length === 0;
 
@@ -115,6 +144,62 @@ export default function MujocoSandboxArena({
     }
   }, [isEmpty, currentWorkspace, currentAssembly, effectiveArena, effectiveMobility]);
 
+  const sliderValues = useMemo(() => {
+    if (!compilation.ok) return [];
+    if (manualCtrls && manualCtrls.length === compilation.result.actuatorMeta.length) {
+      return manualCtrls;
+    }
+    const seq = compilation.result.recommendedRun.sequence;
+    if (seq && seq.length > 0) return [...seq.at(-1)!.controls];
+    return [...compilation.result.recommendedRun.controls];
+  }, [compilation, manualCtrls]);
+
+  useEffect(() => {
+    sliderValuesRef.current = sliderValues;
+  }, [sliderValues]);
+
+  useEffect(() => {
+    stabilizerRef.current = {
+      mode: stabilizerMode,
+      targetAltitudeM: targetAltM,
+      targetSpeedMS: 0.36,
+    };
+  }, [stabilizerMode, targetAltM]);
+
+  // Keyboard listener for live WASD + Space driving
+  useEffect(() => {
+    if (controlMode !== "live") {
+      pressedKeysRef.current.clear();
+      return;
+    }
+    const isTypingTarget = (target: EventTarget | null) => {
+      const el = target as HTMLElement | null;
+      const tag = el?.tagName?.toLowerCase();
+      return tag === "input" || tag === "select" || tag === "textarea" || Boolean(el?.isContentEditable);
+    };
+    const onDown = (e: KeyboardEvent) => {
+      if (isTypingTarget(e.target)) return;
+      const k = e.key.toLowerCase();
+      if (["w", "a", "s", "d", " "].includes(k)) {
+        if (k === " ") e.preventDefault();
+        pressedKeysRef.current.add(k);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      pressedKeysRef.current.delete(e.key.toLowerCase());
+    };
+    const onBlur = () => pressedKeysRef.current.clear();
+
+    window.addEventListener("keydown", onDown);
+    window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown);
+      window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
+    };
+  }, [controlMode]);
+
   // Spawn Worker and execute initial MuJoCo integration whenever compiled model changes
   useEffect(() => {
     let alive = true;
@@ -126,6 +211,7 @@ export default function MujocoSandboxArena({
         engineRef.current?.dispose();
         engineRef.current = null;
         setSimState(null);
+        setLiveTrail([]);
         setErrorMsg("");
         setStatus("ready");
         return;
@@ -134,6 +220,7 @@ export default function MujocoSandboxArena({
         setStatus("error");
         setErrorMsg(compilation.error);
         setSimState(null);
+        setLiveTrail([]);
         return;
       }
 
@@ -156,6 +243,7 @@ export default function MujocoSandboxArena({
           samples,
           runUsed: runSettings,
         });
+        setLiveTrail([samples[0]!]);
         setManualCtrls(null);
         setFrameIdx(0);
         setPlaying(true);
@@ -176,17 +264,142 @@ export default function MujocoSandboxArena({
     };
   }, [compilation]);
 
+  // Batch playback timer
   const totalSamples = simState?.samples.length ?? 0;
   useEffect(() => {
-    if (!playing || status !== "ready" || totalSamples < 2) return;
+    if (controlMode !== "batch" || !playing || status !== "ready" || totalSamples < 2) return;
     const id = window.setInterval(() => {
       setFrameIdx((prev) => (prev + 1) % totalSamples);
     }, 32);
     return () => window.clearInterval(id);
-  }, [playing, status, totalSamples]);
+  }, [controlMode, playing, status, totalSamples]);
+
+  // Real-time In-the-Loop stepping loop
+  useEffect(() => {
+    if (controlMode !== "live" || status !== "ready" || !compilation.ok || !engineRef.current?.liveStep) {
+      return;
+    }
+    let active = true;
+    let rafId = 0;
+    const engine = engineRef.current;
+    const dt = simState?.info.timestepS ?? 0.002;
+    const stepsPerFrame = Math.max(1, Math.min(20, Math.round(0.016 / dt)));
+    const recRun = compilation.result.recommendedRun;
+    const actMeta = compilation.result.actuatorMeta;
+    const massKg = Math.max(0.25, compilation.result.stats.totalMassKg);
+
+    const buildEffectiveLiveControls = (): number[] => {
+      const base = [...sliderValuesRef.current];
+      const keys = pressedKeysRef.current;
+      if (keys.size === 0) return base;
+
+      const fwd = (keys.has("w") ? 1 : 0) - (keys.has("s") ? 1 : 0);
+      const turn = (keys.has("a") ? 1 : 0) - (keys.has("d") ? 1 : 0);
+      const boost = keys.has(" ");
+
+      actMeta.forEach((act, idx) => {
+        const [lo, hi] = act.range;
+        if (act.mode === "thrust" && boost) {
+          base[idx] = Math.min(hi, lo + 0.85 * (hi - lo));
+        } else if (act.mode === "velocity") {
+          if (boost && effectiveArena === "launch_complex") {
+            const sign = (base[idx] ?? 1) < 0 ? -1 : 1;
+            base[idx] = Math.max(lo, Math.min(hi, sign * hi * 0.82));
+          } else if (fwd !== 0 || turn !== 0) {
+            const isLeft = act.name.toLowerCase().includes("fl") || act.name.toLowerCase().includes("rl") || idx % 2 === 0;
+            const omega = fwd * 14 + (isLeft ? -turn * 6 : turn * 6);
+            base[idx] = Math.max(lo, Math.min(hi, omega));
+          }
+        } else if (act.mode === "actuated" && act.unit === "rad" && (fwd !== 0 || turn !== 0)) {
+          const span = (hi - lo) * 0.42;
+          base[idx] = Math.max(lo, Math.min(hi, (idx % 2 === 0 ? fwd : turn) * span));
+        }
+      });
+      return base;
+    };
+
+    const loop = async () => {
+      if (!active || !playing) return;
+      try {
+        let perturbForceWorldN: [number, number, number] | undefined;
+        if (perturbFramesRef.current > 0) {
+          perturbFramesRef.current -= 1;
+          setPerturbRemainFrames(perturbFramesRef.current);
+          perturbForceWorldN = [massKg * 3.8, 0, 0];
+        }
+        const nextSample = await engine.liveStep!({
+          steps: stepsPerFrame,
+          controls: buildEffectiveLiveControls(),
+          pointId: recRun.pointId,
+          ...(recRun.referencePointId ? { referencePointId: recRun.referencePointId } : {}),
+          ...(perturbForceWorldN ? { perturbForceWorldN } : {}),
+          stabilizer: stabilizerRef.current,
+        });
+        if (!active) return;
+        setLiveTrail((prev) => (prev.length >= 240 ? [...prev.slice(-239), nextSample] : [...prev, nextSample]));
+      } catch {
+        // Ignore transient cancellation on mode switch
+      }
+      if (active && playing) {
+        rafId = window.requestAnimationFrame(() => void loop());
+      }
+    };
+
+    if (playing) {
+      rafId = window.requestAnimationFrame(() => void loop());
+    }
+
+    return () => {
+      active = false;
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, [controlMode, playing, status, compilation, simState?.info.timestepS, effectiveArena]);
+
+  async function switchToLiveMode() {
+    if (!compilation.ok || !engineRef.current?.liveReset) return;
+    setErrorMsg("");
+    try {
+      const rec = compilation.result.recommendedRun;
+      const initialSample = await engineRef.current.liveReset({
+        pointId: rec.pointId,
+        ...(rec.referencePointId ? { referencePointId: rec.referencePointId } : {}),
+      });
+      setLiveTrail([initialSample]);
+      setControlMode("live");
+      setPlaying(true);
+    } catch (cause) {
+      setErrorMsg(cause instanceof Error ? cause.message : "切换实时在环模式失败。");
+    }
+  }
+
+  async function resetLiveSession() {
+    if (!compilation.ok || !engineRef.current?.liveReset) return;
+    try {
+      const rec = compilation.result.recommendedRun;
+      const initialSample = await engineRef.current.liveReset({
+        pointId: rec.pointId,
+        ...(rec.referencePointId ? { referencePointId: rec.referencePointId } : {}),
+      });
+      perturbFramesRef.current = 0;
+      setPerturbRemainFrames(0);
+      setLiveTrail([initialSample]);
+      setPlaying(true);
+    } catch (cause) {
+      setErrorMsg(cause instanceof Error ? cause.message : "重置实时物理场失败。");
+    }
+  }
+
+  function triggerImpulsePerturbation() {
+    perturbFramesRef.current = 12;
+    setPerturbRemainFrames(12);
+    if (controlMode !== "live") {
+      void switchToLiveMode();
+    }
+  }
 
   async function runWithSettings(nextSettings: ImportedRunSettings) {
     if (!compilation.ok || !engineRef.current) return;
+    setControlMode("batch");
     setStatus("loading");
     setErrorMsg("");
     try {
@@ -220,18 +433,34 @@ export default function MujocoSandboxArena({
     onChangeBaseMobility?.(next);
   }
 
+  const activeSamplesList = useMemo(
+    () => (controlMode === "live" ? liveTrail : (simState?.samples ?? [])),
+    [controlMode, liveTrail, simState?.samples],
+  );
+
   const activeSample =
-    simState && simState.samples.length > 0
-      ? simState.samples[Math.min(frameIdx, simState.samples.length - 1)]!
-      : simState?.info.initial;
+    controlMode === "live"
+      ? liveTrail.at(-1) ?? simState?.info.initial
+      : simState && simState.samples.length > 0
+        ? simState.samples[Math.min(frameIdx, simState.samples.length - 1)]!
+        : simState?.info.initial;
+
+  const contactStats = useMemo(() => {
+    const list = activeSample?.contacts ?? [];
+    if (list.length === 0) return null;
+    const totalNormalN = list.reduce((sum, c) => sum + c.normalForceN, 0);
+    const slipCount = list.filter((c) => c.slipping).length;
+    const maxRatio = Math.max(...list.map((c) => c.frictionRatio));
+    return { count: list.length, totalNormalN, slipCount, maxRatio };
+  }, [activeSample]);
 
   const telemetry = useMemo(() => {
-    if (!simState || simState.samples.length < 2) return null;
-    const first = simState.samples[0]!;
-    const last = simState.samples.at(-1)!;
+    if (activeSamplesList.length < 2) return null;
+    const first = activeSamplesList[0]!;
+    const last = activeSamplesList.at(-1)!;
     const deltaXMm = (last.pointM[0] - first.pointM[0]) * 1000;
     const deltaZMm = (last.pointM[2] - first.pointM[2]) * 1000;
-    const peakZMm = Math.max(...simState.samples.map((s) => (s.pointM[2] - first.pointM[2]) * 1000));
+    const peakZMm = Math.max(...activeSamplesList.map((s) => (s.pointM[2] - first.pointM[2]) * 1000));
 
     let payloadLiftMm: number | null = null;
     let payloadSlideMm: number | null = null;
@@ -248,17 +477,19 @@ export default function MujocoSandboxArena({
       payloadLiftMm,
       payloadSlideMm,
     };
-  }, [simState]);
+  }, [activeSamplesList]);
 
-  const sliderValues = useMemo(() => {
-    if (!compilation.ok) return [];
-    if (manualCtrls && manualCtrls.length === compilation.result.actuatorMeta.length) {
-      return manualCtrls;
-    }
-    const seq = compilation.result.recommendedRun.sequence;
-    if (seq && seq.length > 0) return [...seq.at(-1)!.controls];
-    return [...compilation.result.recommendedRun.controls];
-  }, [compilation, manualCtrls]);
+  const supportsAerialHover =
+    compilation.ok &&
+    effectiveMobility === "free" &&
+    (compilation.result.motorCouplings.length > 0 ||
+      compilation.result.actuatorMeta.some((a) => a.mode === "thrust"));
+
+  const supportsRoverCruise =
+    compilation.ok &&
+    effectiveMobility === "free" &&
+    !supportsAerialHover &&
+    compilation.result.actuatorMeta.some((a) => a.mode === "velocity");
 
   if (isEmpty) {
     return (
@@ -283,7 +514,7 @@ export default function MujocoSandboxArena({
 
   return (
     <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden max-md:grid-rows-[44dvh_auto_minmax(0,1fr)] md:grid-cols-[16.5rem_minmax(0,1fr)_16.5rem] xl:grid-cols-[18.5rem_minmax(0,1fr)_18.5rem]">
-      {/* Left Pane: Testbed Environment & Motor Sliders */}
+      {/* Left Pane: Testbed Environment, Closed-Loop Autopilot & Motor Sliders */}
       <aside
         aria-label="试车控制台"
         className="surface flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs max-md:row-start-2 md:col-start-1 md:row-start-1"
@@ -306,6 +537,86 @@ export default function MujocoSandboxArena({
               </span>
             </div>
           </div>
+
+          {/* Batch vs Real-Time Interactive Mode Switcher */}
+          <div role="group" aria-label="仿真运行模式" className="grid grid-cols-2 gap-1 rounded-md border bg-background/60 p-0.5">
+            <Button
+              size="sm"
+              variant={controlMode === "batch" ? "default" : "ghost"}
+              className="h-7 px-2 text-xs"
+              onClick={() => setControlMode("batch")}
+            >
+              <Play className="size-3" /> 剧本回放
+            </Button>
+            <Button
+              size="sm"
+              variant={controlMode === "live" ? "default" : "ghost"}
+              className="h-7 px-2 text-xs"
+              disabled={status !== "ready"}
+              onClick={() => void switchToLiveMode()}
+            >
+              <Gamepad2 className="size-3.5" /> 实时在环
+            </Button>
+          </div>
+
+          {controlMode === "live" && (
+            <div className="space-y-2 rounded-md border border-primary/35 bg-primary/[0.06] p-2">
+              <p className="text-[11px] leading-snug text-muted-foreground">
+                键盘 <kbd className="rounded border px-1">W/A/S/D</kbd> 控向/驱动 ·{" "}
+                <kbd className="rounded border px-1">空格</kbd> 油门全开 · 拖滑块即时响应
+              </p>
+
+              {(supportsAerialHover || supportsRoverCruise) && (
+                <div className="space-y-1.5 border-t border-primary/20 pt-1.5">
+                  <Button
+                    size="sm"
+                    variant={stabilizerMode !== "off" ? "default" : "outline"}
+                    className="h-7 w-full justify-between px-2 text-[11px]"
+                    onClick={() =>
+                      setStabilizerMode((prev) =>
+                        prev !== "off" ? "off" : supportsAerialHover ? "attitude_hover" : "cruise_speed",
+                      )
+                    }
+                  >
+                    <span className="flex items-center gap-1">
+                      <ShieldCheck className="size-3.5" />
+                      {supportsAerialHover ? "IMU 姿态+定高闭环" : "坡道定速巡航 PID"}
+                    </span>
+                    <span className="mono text-[10px]">{stabilizerMode !== "off" ? "ON" : "OFF"}</span>
+                  </Button>
+                  {supportsAerialHover && stabilizerMode === "attitude_hover" && (
+                    <label className="block space-y-0.5">
+                      <div className="flex justify-between text-[10.5px] text-muted-foreground">
+                        <span>目标悬停高度</span>
+                        <span className="mono text-primary">{targetAltM.toFixed(2)} m</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.4}
+                        max={2.4}
+                        step={0.1}
+                        value={targetAltM}
+                        className="h-3.5 w-full accent-primary"
+                        onChange={(e) => setTargetAltM(Number(e.currentTarget.value))}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
+
+              {effectiveMobility === "free" && (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-7 w-full text-[11px]"
+                  onClick={triggerImpulsePerturbation}
+                >
+                  <Wind className="size-3.5 text-amber-300" />
+                  {perturbRemainFrames > 0 ? "正在施加侧向冲击力…" : "施加侧风/横向扰动冲击"}
+                </Button>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Physical World & Root Mobility */}
@@ -364,14 +675,16 @@ export default function MujocoSandboxArena({
                 className="text-[11px] text-primary hover:underline"
                 onClick={() => {
                   setManualCtrls(null);
-                  void runWithSettings(compilation.result.recommendedRun);
+                  if (controlMode === "batch") {
+                    void runWithSettings(compilation.result.recommendedRun);
+                  }
                 }}
               >
                 恢复默认剧本
               </button>
             </div>
 
-            {compilation.result.recommendedRun.sequence && manualCtrls === null && (
+            {controlMode === "batch" && compilation.result.recommendedRun.sequence && manualCtrls === null && (
               <p className="text-[11px] text-emerald-300">
                 正运行 {compilation.result.recommendedRun.sequence.length} 阶段推荐剧本 · 拖动滑块接管控制
               </p>
@@ -415,23 +728,25 @@ export default function MujocoSandboxArena({
               })}
             </div>
 
-            <Button
-              size="sm"
-              className="h-8 w-full text-xs"
-              disabled={status === "loading"}
-              onClick={() =>
-                void runWithSettings({
-                  durationS: compilation.result.recommendedRun.durationS,
-                  controls: sliderValues,
-                  pointId: compilation.result.recommendedRun.pointId,
-                  ...(compilation.result.recommendedRun.referencePointId
-                    ? { referencePointId: compilation.result.recommendedRun.referencePointId }
-                    : {}),
-                })
-              }
-            >
-              <Play /> 按当前滑块重算轨迹
-            </Button>
+            {controlMode === "batch" && (
+              <Button
+                size="sm"
+                className="h-8 w-full text-xs"
+                disabled={status === "loading"}
+                onClick={() =>
+                  void runWithSettings({
+                    durationS: compilation.result.recommendedRun.durationS,
+                    controls: sliderValues,
+                    pointId: compilation.result.recommendedRun.pointId,
+                    ...(compilation.result.recommendedRun.referencePointId
+                      ? { referencePointId: compilation.result.recommendedRun.referencePointId }
+                      : {}),
+                  })
+                }
+              >
+                <Play /> 按当前滑块重算轨迹
+              </Button>
+            )}
           </div>
         )}
       </aside>
@@ -439,13 +754,28 @@ export default function MujocoSandboxArena({
       {/* Center Pane: Live MuJoCo WASM 3D Playback */}
       <main className="surface relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5 max-md:row-start-1 md:col-start-2 md:row-start-1">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
-          <h2 className="truncate text-sm font-semibold text-foreground">{currentAssembly.name} · MuJoCo 实时求解</h2>
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <h2 className="truncate text-sm font-semibold text-foreground">{currentAssembly.name} · MuJoCo 实时求解</h2>
+            {controlMode === "live" && (
+              <span className="shrink-0 rounded bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-300">
+                ● 在环步进 {activeSample ? `${activeSample.timeS.toFixed(2)}s` : ""}
+              </span>
+            )}
+          </div>
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={showContacts ? "secondary" : "outline"}
+              className="h-7 px-2 text-xs"
+              onClick={() => setShowContacts((v) => !v)}
+            >
+              接触力矢量
+            </Button>
             <Button
               size="sm"
               variant="outline"
               className="h-7 px-2 text-xs"
-              disabled={status !== "ready" || totalSamples < 2}
+              disabled={status !== "ready"}
               onClick={() => setPlaying((p) => !p)}
             >
               {playing ? <Pause /> : <Play />}
@@ -456,10 +786,45 @@ export default function MujocoSandboxArena({
               variant="outline"
               className="h-7 px-2 text-xs"
               disabled={!compilation.ok || status === "loading"}
-              onClick={() => compilation.ok && void runWithSettings(simState?.runUsed ?? compilation.result.recommendedRun)}
+              onClick={() => {
+                if (controlMode === "live") {
+                  void resetLiveSession();
+                } else if (compilation.ok) {
+                  void runWithSettings(simState?.runUsed ?? compilation.result.recommendedRun);
+                }
+              }}
             >
-              <RotateCcw /> 重跑
+              <RotateCcw /> 重置
             </Button>
+            <Button
+              size="sm"
+              variant={baseline ? "secondary" : "outline"}
+              className="h-7 px-2 text-xs"
+              disabled={activeSamplesList.length < 2 || !telemetry}
+              onClick={() => {
+                if (activeSamplesList.length < 2 || !telemetry) return;
+                setBaseline({
+                  label: `${currentAssembly.name} 基准`,
+                  pointsM: activeSamplesList.map((s) => [s.pointM[0], s.pointM[1], s.pointM[2]] as const),
+                  deltaXMm: telemetry.deltaXMm,
+                  deltaZMm: telemetry.deltaZMm,
+                  peakZMm: telemetry.peakZMm,
+                });
+              }}
+            >
+              <GitCompareArrows /> {baseline ? "更新基准" : "锁为基准"}
+            </Button>
+            {baseline && (
+              <Button
+                size="sm"
+                variant="ghost"
+                className="h-7 px-1.5 text-xs text-muted-foreground"
+                aria-label="清除对比基准"
+                onClick={() => setBaseline(null)}
+              >
+                <X className="size-3.5" />
+              </Button>
+            )}
           </div>
         </div>
 
@@ -475,7 +840,10 @@ export default function MujocoSandboxArena({
               key={simState.key}
               geometry={simState.info.geometry}
               sample={activeSample}
-              trail={simState.samples}
+              trail={activeSamplesList.length > 0 ? activeSamplesList : [activeSample]}
+              ghostPointsM={baseline?.pointsM}
+              ghostLabel={baseline?.label}
+              showContacts={showContacts}
               title={`${currentAssembly.name} MuJoCo 刚体接触动力学视图`}
               pointName={compilation.ok && effectiveMobility === "free" ? "质心追踪" : "末端观测点"}
               coordinateLabel="MuJoCo 世界坐标"
@@ -490,7 +858,7 @@ export default function MujocoSandboxArena({
           )}
         </div>
 
-        {simState && simState.samples.length > 1 && (
+        {controlMode === "batch" && simState && simState.samples.length > 1 && (
           <div className="flex shrink-0 items-center gap-2 rounded-md border bg-background/60 px-2.5 py-1.5 text-xs">
             <span className="mono shrink-0 text-[11px] text-primary">
               {(activeSample?.timeS ?? 0).toFixed(2)}s / {(simState.samples.at(-1)?.timeS ?? 0).toFixed(2)}s
@@ -511,7 +879,7 @@ export default function MujocoSandboxArena({
         )}
       </main>
 
-      {/* Right Pane: Hero Telemetry, Physics Equations & MJCF Inspect */}
+      {/* Right Pane: Hero Telemetry, Contact Force Cone, Physics Equations & MJCF Inspect */}
       <aside
         aria-label="实测表现与物理原理"
         className="surface flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs max-md:row-start-3 md:col-start-3 md:row-start-1"
@@ -541,14 +909,46 @@ export default function MujocoSandboxArena({
                       <div className="mono mt-0.5 text-sm font-bold text-sky-300">
                         {fmtDisplacement(telemetry.deltaZMm)}
                       </div>
+                      {baseline && (
+                        <div className="mono mt-0.5 text-[10px] text-amber-300">
+                          较基准 {fmtDisplacement(telemetry.deltaZMm - baseline.deltaZMm)}
+                        </div>
+                      )}
                     </div>
                     <div className="rounded-md border bg-background/60 p-2.5">
                       <div className="text-[11px] text-muted-foreground">水平位移 ΔX</div>
                       <div className="mono mt-0.5 text-sm font-bold text-emerald-300">
                         {fmtDisplacement(telemetry.deltaXMm)}
                       </div>
+                      {baseline && (
+                        <div className="mono mt-0.5 text-[10px] text-amber-300">
+                          较基准 {fmtDisplacement(telemetry.deltaXMm - baseline.deltaXMm)}
+                        </div>
+                      )}
                     </div>
                   </div>
+
+                  {contactStats && (
+                    <div
+                      className={`rounded-md border px-2.5 py-1.5 text-[11px] ${
+                        contactStats.slipCount > 0
+                          ? "border-rose-500/40 bg-rose-500/10 text-rose-200"
+                          : "border-emerald-500/35 bg-emerald-500/10 text-emerald-200"
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 font-medium">
+                        <span>
+                          {contactStats.slipCount > 0
+                            ? `⚠️ 摩擦锥饱和打滑 (${contactStats.slipCount}/${contactStats.count} 点)`
+                            : `🟢 静摩擦抓牢 (${contactStats.count} 接触点)`}
+                        </span>
+                        <span className="mono">ΣFn = {contactStats.totalNormalN.toFixed(1)} N</span>
+                      </div>
+                      <div className="mono mt-0.5 text-[10px] opacity-80">
+                        切向/摩擦极限比 η_max = {(contactStats.maxRatio * 100).toFixed(0)}%
+                      </div>
+                    </div>
+                  )}
 
                   {telemetry.payloadLiftMm !== null && (
                     <div
@@ -576,7 +976,7 @@ export default function MujocoSandboxArena({
                     >
                       {telemetry.deltaXMm > 350 && telemetry.deltaZMm > 30
                         ? "电驱四轮沿 10° 坡面摩擦爬升"
-                        : "可通过左侧开启轮毂电机驱动观察爬坡。"}
+                        : "可通过左侧开启轮毂电机驱动或 WASD 驾驶爬坡。"}
                     </div>
                   )}
 
@@ -604,7 +1004,9 @@ export default function MujocoSandboxArena({
                 </>
               ) : (
                 <p className="rounded-md border bg-background/50 p-2.5 text-xs text-muted-foreground">
-                  等待仿真积分输出实时位移数据…
+                  {controlMode === "live"
+                    ? "已就绪 · 按 W/A/S/D/空格 或开启 IMU 闭环开始实时操控"
+                    : "等待仿真积分输出实时位移数据…"}
                 </p>
               )}
 

@@ -1,4 +1,5 @@
 import { Matrix4, Quaternion, Vector3 } from "three";
+import { analyzeAssemblyEngineering } from "./assembly-analysis";
 import {
   buildComposableFeedModuleTemplate,
   buildComposableMiloMillTemplate,
@@ -372,6 +373,56 @@ export const SANDBOX_BLOCKS: readonly SandboxBlockDefinition[] = [
     defaultJoint: { type: "fixed" },
     roleHint: "frame",
     behavior: { kind: "moving_table", massKg: 0.78 },
+  },
+
+  // ⑦ 工业自动化与数控工位标准件（适配 PLCopen MC_* 功能块与 CNC 换刀/上下料工位）
+  {
+    id: "pneumatic_cylinder",
+    category: "actuator",
+    name: "双作用气缸作动筒 (±40 mm)",
+    subtitle: "工业气动直线推料/夹紧执行器，适配 PLC DO 电磁阀控与前后磁簧开关反馈",
+    spec: { shape: "cylinder", radiusMm: 13, lengthMm: 92, axis: "z", finish: "aluminum" },
+    defaultJoint: { type: "slide", axis: [0, 0, 1], unit: "mm", range: [-40, 40] },
+    defaultJointMode: "actuated",
+    roleHint: "motor",
+    behavior: { kind: "moving_table", massKg: 0.22 },
+  },
+  {
+    id: "rotary_indexer",
+    category: "motion",
+    name: "四工位伺服/凸轮分度转盘",
+    subtitle: "Ø110 mm 精密回转分度盘（含 4 个 90° 对称工位挂点），适配 MC_CamIn 与 CNC 刀盘",
+    spec: { shape: "cylinder", radiusMm: 55, lengthMm: 18, axis: "z", finish: "aluminum" },
+    defaultJoint: { type: "hinge", axis: [0, 0, 1], unit: "deg", range: [-3600, 3600] },
+    defaultJointMode: "actuated",
+    extraOutputs: [
+      { id: "station_0", positionMm: [38, 0, 9], quatWxyz: [1, 0, 0, 0] },
+      { id: "station_90", positionMm: [0, 38, 9], quatWxyz: [1, 0, 0, 0] },
+      { id: "station_180", positionMm: [-38, 0, 9], quatWxyz: [1, 0, 0, 0] },
+      { id: "station_270", positionMm: [0, -38, 9], quatWxyz: [1, 0, 0, 0] },
+    ],
+    roleHint: "table",
+    behavior: { kind: "moving_table", massKg: 0.65 },
+  },
+  {
+    id: "photo_probe_sensor",
+    category: "sensor",
+    name: "高速色标光电探针 (TouchProbe)",
+    subtitle: "亚毫秒级对射/漫反射光电电眼，适配飞剪追剪 MC_TouchProbe 硬件位置锁存",
+    spec: { shape: "box", widthMm: 20, depthMm: 28, heightMm: 16, finish: "sensor_amber" },
+    defaultJoint: { type: "fixed" },
+    roleHint: "sensor",
+  },
+  {
+    id: "vacuum_suction",
+    category: "actuator",
+    name: "气动真空吸盘嘴",
+    subtitle: "Ø36 mm 高摩擦柔性吸盘末端，适配机械手与龙门桁架自动上下料取放",
+    spec: { shape: "cone", radiusBottomMm: 18, radiusTopMm: 8, lengthMm: 20, axis: "z", finish: "rubber_grip" },
+    defaultJoint: { type: "fixed" },
+    attachMode: "bottom",
+    roleHint: "frame",
+    behavior: { kind: "moving_table", massKg: 0.05 },
   },
 ];
 
@@ -1901,81 +1952,200 @@ export function convertSandboxToSystemTwin(
 
   const sensorPkg = nextWs.packages.find((p) => p.primitive?.finish === "sensor_amber" || p.modelBindings?.some((b) => b.modelRef.id === "GouyuanSignal.PositionLimitSwitch"));
 
-  const firstSlideNode = assembly.nodes.find((n) => {
-    const pkg = nextWs.packages.find((p) => packageKey(p) === n.packageKey);
-    return pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "slide";
+  const analysis = analyzeAssemblyEngineering(nextWs, assembly);
+  const slideEnvelopes = analysis.joints.filter((j) => j.jointType === "slide").slice(0, 16);
+
+  const sanitizeId = (raw: string, fallback: string) => {
+    const cleaned = raw.replace(/[^a-zA-Z0-9_-]+/g, "_").replace(/^_+/, "").slice(0, 48);
+    return cleaned || fallback;
+  };
+
+  if (slideEnvelopes.length === 0) {
+    const targetMm = 100;
+    const triggerMm = 92;
+    const fallbackMassKg = Math.max(0.5, Number(analysis.totalMassKg.toFixed(3)) || 6.5);
+    const system: TwinSystemAssembly = {
+      schemaVersion: 1,
+      kind: "system-twin-assembly",
+      id: `sys-${assembly.id}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 64),
+      name: `${assembly.name} · 闭环校验`,
+      commStepMs: 1,
+      durationMs: 2500,
+      axes: [
+        {
+          id: "axis_x",
+          name: "主进给轴",
+          direction: [1, 0, 0],
+          originMm: [0, 0, 0],
+          factor: 1,
+          driveKey: packageKey(drivePkg),
+          motorKey: packageKey(motorPkg),
+          screwKey: packageKey(screwPkg),
+          tableKey: packageKey(tablePkg),
+          overrideTableMassKg: fallbackMassKg,
+          provenance: "confirmed",
+          note: `从积木装配「${assembly.name}」一键生成（整机质量 ${fallbackMassKg} kg）`,
+        },
+      ],
+      sensors: [
+        {
+          id: "limit_pos",
+          name: sensorPkg ? `${sensorPkg.manufacturer} ${sensorPkg.model}` : "限位接近开关",
+          ...(sensorPkg ? { packageKey: packageKey(sensorPkg) } : {}),
+          axisId: "axis_x",
+          triggerPositionMm: triggerMm,
+          senseDistanceMm: 4,
+          triggerMode: "positive_overtravel",
+          normallyClosed: true,
+          supplyVoltageV: 24,
+          provenance: "confirmed",
+        },
+      ],
+      diChannels: [
+        {
+          id: "di_00",
+          name: "控制器数字量输入 DI00",
+          packageKey: packageKey(diPkg),
+          onAboveV: 15,
+          offBelowV: 5,
+          filterMs: 10,
+          provenance: "confirmed",
+        },
+      ],
+      wires: [
+        { id: "w_sensor_di", from: { kind: "sensor", nodeId: "limit_pos", portId: "voltageOut" }, to: { kind: "di", nodeId: "di_00", portId: "voltageIn" }, provenance: "confirmed" },
+        { id: "w_di_ctrl", from: { kind: "di", nodeId: "di_00", portId: "stateOut" }, to: { kind: "controller", nodeId: "ctrl_x", portId: "posLimitIn" }, invert: true, provenance: "confirmed" },
+      ],
+      controllers: [
+        {
+          id: "ctrl_x",
+          axisId: "axis_x",
+          mode: "move_with_limit_stop",
+          targetMm,
+          cruiseVelocityMmS: 100,
+          initialPositionMm: 0,
+          stopOnPosLimit: true,
+          stopOnNegLimit: false,
+          stopOnHome: false,
+        },
+      ],
+    };
+    return { workspace: upsertTwinSystem(nextWs, system), system };
+  }
+
+  const axes: TwinSystemAssembly["axes"] = [];
+  const sensors: TwinSystemAssembly["sensors"] = [];
+  const diChannels: TwinSystemAssembly["diChannels"] = [];
+  const wires: TwinSystemAssembly["wires"] = [];
+  const controllers: TwinSystemAssembly["controllers"] = [];
+
+  slideEnvelopes.forEach((env, idx) => {
+    const axisId = slideEnvelopes.length === 1 ? "axis_x" : sanitizeId(`axis_${idx + 1}_${env.nodeId}`, `axis_${idx + 1}`);
+    const sensorId = slideEnvelopes.length === 1 ? "limit_pos" : `limit_pos_${idx + 1}`;
+    const diId = `di_${String(idx).padStart(2, "0")}`;
+    const ctrlId = slideEnvelopes.length === 1 ? "ctrl_x" : `ctrl_${idx + 1}`;
+
+    // Pick axis-specific motor/screw package if explicitly bound in 3D assembly
+    const rawMotorNode = env.currentMotorNodeId
+      ? assembly.nodes.find((n) => n.id === env.currentMotorNodeId)
+      : undefined;
+    const candidateMotorPkg = rawMotorNode
+      ? nextWs.packages.find((p) => packageKey(p) === rawMotorNode.packageKey && hasServoRole(p, "motor"))
+      : undefined;
+
+    const rawScrewNode = env.coupledScrewNodeId
+      ? assembly.nodes.find((n) => n.id === env.coupledScrewNodeId)
+      : undefined;
+    const candidateScrewPkg = rawScrewNode
+      ? nextWs.packages.find((p) => packageKey(p) === rawScrewNode.packageKey && hasFeedRole(p, "screw"))
+      : undefined;
+
+    const maxPositiveSpan = Math.max(25, Math.min(180, Math.abs(env.range[1]) > 15 ? Math.abs(env.range[1]) : Math.abs(env.range[0])));
+    const targetMm = Number(maxPositiveSpan.toFixed(1));
+    const triggerMm = Number((targetMm * 0.92).toFixed(1));
+    const carriedKg = Math.max(0.2, Number(env.carriedMassKg.toFixed(3)));
+    const leadMm = env.screwLeadMmPerRev ?? 8;
+
+    axes.push({
+      id: axisId,
+      name: env.label,
+      direction: [env.worldAxis[0], env.worldAxis[1], env.worldAxis[2]],
+      originMm: [env.worldOriginMm[0], env.worldOriginMm[1], env.worldOriginMm[2]],
+      factor: 1,
+      driveKey: packageKey(drivePkg),
+      motorKey: packageKey(candidateMotorPkg ?? motorPkg),
+      screwKey: packageKey(candidateScrewPkg ?? screwPkg),
+      tableKey: packageKey(tablePkg),
+      overrideLeadMmPerRev: leadMm,
+      overrideTableMassKg: carriedKg,
+      provenance: "confirmed",
+      note: `三维子树携载 ${carriedKg} kg (${env.carriedNodeIds.length} 件) · 丝杠导程 ${leadMm} mm/rev${env.requiresHoldingBrake ? " · 垂直轴需配断电抱闸" : ""}`,
+    });
+
+    sensors.push({
+      id: sensorId,
+      name: sensorPkg ? `${env.label} · ${sensorPkg.model}` : `${env.label} · 限位接近开关`,
+      ...(sensorPkg ? { packageKey: packageKey(sensorPkg) } : {}),
+      axisId,
+      triggerPositionMm: triggerMm,
+      senseDistanceMm: 4,
+      triggerMode: "positive_overtravel",
+      normallyClosed: true,
+      supplyVoltageV: 24,
+      provenance: "confirmed",
+    });
+
+    diChannels.push({
+      id: diId,
+      name: `控制器数字量输入 ${diId.toUpperCase()}`,
+      packageKey: packageKey(diPkg),
+      onAboveV: 15,
+      offBelowV: 5,
+      filterMs: 10,
+      provenance: "confirmed",
+    });
+
+    wires.push(
+      {
+        id: `w_${sensorId}_${diId}`,
+        from: { kind: "sensor", nodeId: sensorId, portId: "voltageOut" },
+        to: { kind: "di", nodeId: diId, portId: "voltageIn" },
+        provenance: "confirmed",
+      },
+      {
+        id: `w_${diId}_${ctrlId}`,
+        from: { kind: "di", nodeId: diId, portId: "stateOut" },
+        to: { kind: "controller", nodeId: ctrlId, portId: "posLimitIn" },
+        invert: true,
+        provenance: "confirmed",
+      },
+    );
+
+    controllers.push({
+      id: ctrlId,
+      axisId,
+      mode: "move_with_limit_stop",
+      targetMm,
+      cruiseVelocityMmS: 100,
+      initialPositionMm: 0,
+      stopOnPosLimit: true,
+      stopOnNegLimit: false,
+      stopOnHome: false,
+    });
   });
-  const slidePart = firstSlideNode ? nextWs.packages.find((p) => packageKey(p) === firstSlideNode.packageKey)?.mechanics : undefined;
-  const targetMm =
-    slidePart?.kind === "part" && slidePart.joint.type === "slide"
-      ? Math.max(40, Math.min(180, slidePart.joint.range[1]))
-      : 100;
-  const triggerMm = Number((targetMm * 0.92).toFixed(1));
 
   const system: TwinSystemAssembly = {
     schemaVersion: 1,
     kind: "system-twin-assembly",
     id: `sys-${assembly.id}`.replace(/[^a-zA-Z0-9_-]/g, "-").slice(0, 64),
-    name: `${assembly.name} · 闭环校验`,
+    name: `${assembly.name} · ${axes.length}轴机电闭环`,
     commStepMs: 1,
     durationMs: 2500,
-    axes: [
-      {
-        id: "axis_x",
-        name: firstSlideNode?.label || "主进给轴",
-        direction: [1, 0, 0],
-        originMm: [0, 0, 0],
-        factor: 1,
-        driveKey: packageKey(drivePkg),
-        motorKey: packageKey(motorPkg),
-        screwKey: packageKey(screwPkg),
-        tableKey: packageKey(tablePkg),
-        provenance: "confirmed",
-        note: `从积木装配「${assembly.name}」一键生成`,
-      },
-    ],
-    sensors: [
-      {
-        id: "limit_pos",
-        name: sensorPkg ? `${sensorPkg.manufacturer} ${sensorPkg.model}` : "限位接近开关",
-        ...(sensorPkg ? { packageKey: packageKey(sensorPkg) } : {}),
-        axisId: "axis_x",
-        triggerPositionMm: triggerMm,
-        senseDistanceMm: 4,
-        triggerMode: "positive_overtravel",
-        normallyClosed: true,
-        supplyVoltageV: 24,
-        provenance: "confirmed",
-      },
-    ],
-    diChannels: [
-      {
-        id: "di_00",
-        name: "控制器数字量输入 DI00",
-        packageKey: packageKey(diPkg),
-        onAboveV: 15,
-        offBelowV: 5,
-        filterMs: 10,
-        provenance: "confirmed",
-      },
-    ],
-    wires: [
-      { id: "w_sensor_di", from: { kind: "sensor", nodeId: "limit_pos", portId: "voltageOut" }, to: { kind: "di", nodeId: "di_00", portId: "voltageIn" }, provenance: "confirmed" },
-      { id: "w_di_ctrl", from: { kind: "di", nodeId: "di_00", portId: "stateOut" }, to: { kind: "controller", nodeId: "ctrl_x", portId: "posLimitIn" }, invert: true, provenance: "confirmed" },
-    ],
-    controllers: [
-      {
-        id: "ctrl_x",
-        axisId: "axis_x",
-        mode: "move_with_limit_stop",
-        targetMm,
-        cruiseVelocityMmS: 100,
-        initialPositionMm: 0,
-        stopOnPosLimit: true,
-        stopOnNegLimit: false,
-        stopOnHome: false,
-      },
-    ],
+    axes,
+    sensors,
+    diChannels,
+    wires,
+    controllers,
   };
 
   return { workspace: upsertTwinSystem(nextWs, system), system };

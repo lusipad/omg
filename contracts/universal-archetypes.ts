@@ -114,15 +114,22 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
 
   const pkgCore = buildPrimitivePartPackage({
     manufacturer: "构元空天",
-    model: "一级可回收液体芯级贮箱",
+    model: "一级可回收铝锂合金贮箱蒙皮壳体",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cylinder", radiusMm: 32, lengthMm: 220, axis: "z", finish: "aerospace_white" },
-    behavior: { kind: "moving_table", massKg: 0.85 },
+    behavior: { kind: "moving_table", massKg: 0.65 },
     extraOutputs: [
       { id: "interstage_mount", positionMm: [0, 0, 110], quatWxyz: Q_ID },
       { id: "octaweb_mount", positionMm: [0, 0, -110], quatWxyz: Q_ID },
       { id: "raceway_px", positionMm: [32.5, 0, 0], quatWxyz: Q_ID },
       { id: "raceway_nx", positionMm: [-32.5, 0, 0], quatWxyz: Q_ID },
+      { id: "common_dome_mount", positionMm: [0, 0, -6], quatWxyz: Q_ID },
+      { id: "baffle_upper_mount", positionMm: [0, 0, 52], quatWxyz: Q_ID },
+      { id: "baffle_lower_mount", positionMm: [0, 0, -54], quatWxyz: Q_ID },
+      { id: "copv_px_mount", positionMm: [14, 0, 78], quatWxyz: Q_ID },
+      { id: "copv_nx_mount", positionMm: [-14, 0, 78], quatWxyz: Q_ID },
+      { id: "downcomer_mount", positionMm: [0, 0, -56], quatWxyz: Q_ID },
       { id: "leg_px", positionMm: [30, 0, -92], quatWxyz: quatFromZToVec(-sinLeg, 0, cosLeg) },
       { id: "leg_nx", positionMm: [-30, 0, -92], quatWxyz: quatFromZToVec(sinLeg, 0, cosLeg) },
       { id: "leg_py", positionMm: [0, 30, -92], quatWxyz: quatFromZToVec(0, -sinLeg, cosLeg) },
@@ -132,6 +139,42 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
       { id: "strut_py", positionMm: [0, 31, -82], quatWxyz: quatFromZToVec(0, 20, -53) },
       { id: "strut_ny", positionMm: [0, -31, -82], quatWxyz: quatFromZToVec(0, -20, -53) },
     ],
+  });
+
+  const pkgCommonDome = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "LOX/RP-1 共底绝热承力隔框",
+    revision: "F9-B5",
+    locator: "layer:transmission",
+    primitive: { shape: "cylinder", radiusMm: 29.5, lengthMm: 4.5, axis: "z", finish: "aluminum" },
+    behavior: { kind: "moving_table", massKg: 0.025 },
+  });
+
+  const pkgSloshBaffle = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "推进剂环形阻尼防晃挡板",
+    revision: "F9-B5",
+    locator: "layer:transmission",
+    primitive: { shape: "tube", outerRadiusMm: 29.5, innerRadiusMm: 18.5, lengthMm: 3, axis: "z", finish: "brass" },
+    behavior: { kind: "moving_table", massKg: 0.018 },
+  });
+
+  const pkgCopvSphere = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "COPV 碳纤维缠绕高压氦气增压球瓶",
+    revision: "F9-B5",
+    locator: "layer:actuator",
+    primitive: { shape: "sphere", radiusMm: 8.5, finish: "anodized_black" },
+    behavior: { kind: "moving_table", massKg: 0.015 },
+  });
+
+  const pkgDowncomer = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "液氧穿箱轴向中心输送下导流管",
+    revision: "F9-B5",
+    locator: "layer:transmission",
+    primitive: { shape: "cylinder", radiusMm: 4.2, lengthMm: 102, axis: "z", finish: "steel" },
+    behavior: { kind: "moving_table", massKg: 0.034 },
   });
 
   const pkgRaceway = buildPrimitivePartPackage({
@@ -164,10 +207,12 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "八机防热承力裙框",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cylinder", radiusMm: 33, lengthMm: 26, axis: "z", finish: "anodized_black" },
     input: { positionMm: [0, 0, 13], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.08 },
     extraOutputs: [
+      { id: "turbopump_mount", positionMm: [0, 0, 1], quatWxyz: Q_ID },
       { id: "nozzle_mount", positionMm: [0, 0, -13], quatWxyz: Q_ID },
       { id: "bell_1", positionMm: [18, 0, -13], quatWxyz: Q_ID },
       { id: "bell_2", positionMm: [-18, 0, -13], quatWxyz: Q_ID },
@@ -176,10 +221,20 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     ],
   });
 
+  const pkgTurbopump = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "燃气发生器与同轴氧煤涡轮泵动力包",
+    revision: "F9-B5",
+    locator: "layer:actuator",
+    primitive: { shape: "cylinder", radiusMm: 13.5, lengthMm: 18, axis: "z", finish: "brass" },
+    behavior: { kind: "moving_table", massKg: 0.04 },
+  });
+
   const pkgOuterBell = buildPrimitivePartPackage({
     manufacturer: "构元空天",
     model: "周向固定辅助发动机喷管",
     revision: "F9-B5",
+    locator: "layer:actuator",
     primitive: { shape: "cone", radiusBottomMm: 8.5, radiusTopMm: 4, lengthMm: 18, axis: "z", finish: "anodized_black" },
     input: { positionMm: [0, 0, 9], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.02 },
@@ -189,6 +244,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "梅林矢量核心发动机喷管 (TVC)",
     revision: "F9-B5",
+    locator: "layer:actuator",
     primitive: { shape: "cone", radiusBottomMm: 21, radiusTopMm: 9.5, lengthMm: 38, axis: "z", finish: "steel" },
     input: { positionMm: [0, 0, 19], quatWxyz: Q_ID },
     joint: { type: "hinge", axis: [0, 1, 0], unit: "deg", range: [-15, 15] },
@@ -199,20 +255,34 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "碳纤维复合材料级间段",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cylinder", radiusMm: 32.5, lengthMm: 38, axis: "z", finish: "anodized_black" },
     input: { positionMm: [0, 0, -19], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.11 },
-    extraOutputs: sideAngles.map((phi, i) => ({
-      id: `pod_${i + 1}`,
-      positionMm: [34 * Math.cos(phi), 34 * Math.sin(phi), 2] as [number, number, number],
-      quatWxyz: quatAroundZ(phi),
-    })),
+    extraOutputs: [
+      { id: "mvac_bell_mount", positionMm: [0, 0, 1], quatWxyz: Q_ID },
+      ...sideAngles.map((phi, i) => ({
+        id: `pod_${i + 1}`,
+        positionMm: [34 * Math.cos(phi), 34 * Math.sin(phi), 2] as [number, number, number],
+        quatWxyz: quatAroundZ(phi),
+      })),
+    ],
+  });
+
+  const pkgMvacBell = buildPrimitivePartPackage({
+    manufacturer: "构元空天",
+    model: "二级 MVac 铌合金辐射冷却真空大膨胀比喷管 (ε=165)",
+    revision: "F9-B5",
+    locator: "layer:actuator",
+    primitive: { shape: "cone", radiusBottomMm: 25, radiusTopMm: 8.5, lengthMm: 30, axis: "z", finish: "spindle_red" },
+    behavior: { kind: "moving_table", massKg: 0.035 },
   });
 
   const pkgFinPod = buildPrimitivePartPackage({
     manufacturer: "构元空天",
     model: "栅格翼作动铰链整流包",
     revision: "F9-B5",
+    locator: "layer:transmission",
     primitive: { shape: "box", widthMm: 10, depthMm: 10, heightMm: 16, finish: "anodized_black" },
     behavior: { kind: "moving_table", massKg: 0.015 },
     extraOutputs: [{ id: "fin_out", positionMm: [16, 0, 0], quatWxyz: Q_ID }],
@@ -222,6 +292,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "锻造钛合金多孔栅格翼",
     revision: "F9-B5",
+    locator: "layer:actuator",
     primitive: {
       shape: "plate",
       widthMm: 22,
@@ -237,8 +308,9 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
 
   const pkgUpper = buildPrimitivePartPackage({
     manufacturer: "构元空天",
-    model: "二级真空推进舱贮箱",
+    model: "二级真空推进舱贮箱壳体",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cylinder", radiusMm: 32, lengthMm: 86, axis: "z", finish: "aerospace_white" },
     input: { positionMm: [0, 0, -43], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.22 },
@@ -248,6 +320,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "通信卫星星体平台",
     revision: "F9-B5",
+    locator: "layer:actuator",
     primitive: { shape: "box", widthMm: 20, depthMm: 20, heightMm: 26, finish: "brass" },
     input: { positionMm: [0, 0, -13], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.05 },
@@ -261,6 +334,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "折叠砷化镓太阳电池帆板",
     revision: "F9-B5",
+    locator: "layer:transmission",
     primitive: { shape: "box", widthMm: 16, depthMm: 3.5, heightMm: 24, finish: "curtain_glass" },
     behavior: { kind: "moving_table", massKg: 0.015 },
   });
@@ -269,6 +343,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "Ka 波段高增益抛物面天线",
     revision: "F9-B5",
+    locator: "layer:actuator",
     primitive: { shape: "cone", radiusBottomMm: 3, radiusTopMm: 10, lengthMm: 7, axis: "z", finish: "aerospace_white" },
     input: { positionMm: [0, 0, -3.5], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.01 },
@@ -278,6 +353,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "复合材料整流罩柱段",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cylinder", radiusMm: 34.5, lengthMm: 40, axis: "z", finish: "aerospace_white" },
     input: { positionMm: [0, 0, -20], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.07 },
@@ -287,6 +363,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     manufacturer: "构元空天",
     model: "双锥低阻气动整流罩锥段",
     revision: "F9-B5",
+    locator: "layer:skeleton",
     primitive: { shape: "cone", radiusBottomMm: 34.5, radiusTopMm: 3, lengthMm: 68, axis: "z", finish: "aerospace_white" },
     input: { positionMm: [0, 0, -34], quatWxyz: Q_ID },
     behavior: { kind: "moving_table", massKg: 0.07 },
@@ -294,13 +371,19 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
 
   const ws = [
     pkgCore,
+    pkgCommonDome,
+    pkgSloshBaffle,
+    pkgCopvSphere,
+    pkgDowncomer,
     pkgRaceway,
     pkgLeg,
     pkgLegStrut,
     pkgOctaweb,
+    pkgTurbopump,
     pkgOuterBell,
     pkgNozzle,
     pkgInterstage,
+    pkgMvacBell,
     pkgFinPod,
     pkgGridFin,
     pkgUpper,
@@ -318,7 +401,13 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
     name: "两级可回收矢量推力火箭",
     baseMobility: "free",
     nodes: [
-      { id: "core_stage", label: "一级液体芯级贮箱", packageKey: packageKey(pkgCore), parent: null, explodeStep: 0 },
+      { id: "core_stage", label: "一级铝锂贮箱蒙皮壳体", packageKey: packageKey(pkgCore), parent: null, explodeStep: 0 },
+      { id: "common_dome", label: "LOX/RP-1 共底绝热隔框", packageKey: packageKey(pkgCommonDome), parent: { node: "core_stage", mount: "common_dome_mount" }, explodeStep: 2, explodeVectorMm: [-68, 0, 0] },
+      { id: "slosh_baffle_1", label: "液氧贮箱环形防晃挡板", packageKey: packageKey(pkgSloshBaffle), parent: { node: "core_stage", mount: "baffle_upper_mount" }, explodeStep: 2, explodeVectorMm: [68, 0, 20] },
+      { id: "slosh_baffle_2", label: "煤油贮箱环形防晃挡板", packageKey: packageKey(pkgSloshBaffle), parent: { node: "core_stage", mount: "baffle_lower_mount" }, explodeStep: 2, explodeVectorMm: [68, 0, -20] },
+      { id: "copv_helium_1", label: "COPV 氦气增压球瓶 +X", packageKey: packageKey(pkgCopvSphere), parent: { node: "core_stage", mount: "copv_px_mount" }, explodeStep: 2, explodeVectorMm: [62, 0, 42] },
+      { id: "copv_helium_2", label: "COPV 氦气增压球瓶 -X", packageKey: packageKey(pkgCopvSphere), parent: { node: "core_stage", mount: "copv_nx_mount" }, explodeStep: 2, explodeVectorMm: [-62, 0, 42] },
+      { id: "lox_downcomer", label: "液氧穿箱轴向中心输送管", packageKey: packageKey(pkgDowncomer), parent: { node: "core_stage", mount: "downcomer_mount" }, explodeStep: 2, explodeVectorMm: [0, 68, -12] },
       { id: "raceway_px", label: "前向电缆管槽 +X", packageKey: packageKey(pkgRaceway), parent: { node: "core_stage", mount: "raceway_px" }, explodeStep: 1, explodeVectorMm: [25, 0, 0] },
       { id: "raceway_nx", label: "后向电缆管槽 -X", packageKey: packageKey(pkgRaceway), parent: { node: "core_stage", mount: "raceway_nx" }, explodeStep: 1, explodeVectorMm: [-25, 0, 0] },
       { id: "leg_1", label: "着陆支腿 #1", packageKey: packageKey(pkgLeg), parent: { node: "core_stage", mount: "leg_px" }, explodeStep: 1, explodeVectorMm: [45, 0, -25] },
@@ -330,6 +419,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
       { id: "leg_strut_3", label: "液压斜撑杆 #3", packageKey: packageKey(pkgLegStrut), parent: { node: "core_stage", mount: "strut_py" }, explodeStep: 1, explodeVectorMm: [0, 30, -15] },
       { id: "leg_strut_4", label: "液压斜撑杆 #4", packageKey: packageKey(pkgLegStrut), parent: { node: "core_stage", mount: "strut_ny" }, explodeStep: 1, explodeVectorMm: [0, -30, -15] },
       { id: "octaweb_skirt", label: "八机防热尾裙框", packageKey: packageKey(pkgOctaweb), parent: { node: "core_stage", mount: "octaweb_mount" }, explodeStep: 1, explodeVectorMm: [0, 0, -35] },
+      { id: "gg_turbopump", label: "燃气发生器与氧煤涡轮泵", packageKey: packageKey(pkgTurbopump), parent: { node: "octaweb_skirt", mount: "turbopump_mount" }, explodeStep: 2, explodeVectorMm: [0, -64, -45] },
       {
         id: "tvc_nozzle",
         label: "梅林矢量引擎主喷管",
@@ -345,6 +435,7 @@ export function buildReusableRocketTemplate(): { workspace: TwinWorkspace; assem
       { id: "outer_bell_3", label: "外围辅助喷管 #3", packageKey: packageKey(pkgOuterBell), parent: { node: "octaweb_skirt", mount: "bell_3" }, explodeStep: 2, explodeVectorMm: [0, 25, -55] },
       { id: "outer_bell_4", label: "外围辅助喷管 #4", packageKey: packageKey(pkgOuterBell), parent: { node: "octaweb_skirt", mount: "bell_4" }, explodeStep: 2, explodeVectorMm: [0, -25, -55] },
       { id: "interstage", label: "复合材料级间段", packageKey: packageKey(pkgInterstage), parent: { node: "core_stage", mount: "interstage_mount" }, explodeStep: 1, explodeVectorMm: [0, 0, 55] },
+      { id: "mvac_bell", label: "二级 MVac 真空大膨胀比喷管", packageKey: packageKey(pkgMvacBell), parent: { node: "interstage", mount: "mvac_bell_mount" }, explodeStep: 3, explodeVectorMm: [0, -72, 78] },
       { id: "fin_pod_1", label: "栅格翼铰链包 #1", packageKey: packageKey(pkgFinPod), parent: { node: "interstage", mount: "pod_1" }, explodeStep: 2, explodeVectorMm: [25, 0, 35] },
       { id: "fin_1", label: "钛合金多孔栅格翼 #1", packageKey: packageKey(pkgGridFin), parent: { node: "fin_pod_1", mount: "fin_out" }, explodeStep: 2, explodeVectorMm: [45, 0, 35] },
       { id: "fin_pod_2", label: "栅格翼铰链包 #2", packageKey: packageKey(pkgFinPod), parent: { node: "interstage", mount: "pod_2" }, explodeStep: 2, explodeVectorMm: [0, 25, 35] },

@@ -11,6 +11,16 @@ export interface ImportedGeometry {
   centerM: ImportedVector;
   extentM: number;
 }
+export interface ImportedContactForce {
+  posM: ImportedVector;
+  forceWorldN: ImportedVector;
+  normalForceN: number;
+  tangentForceN: number;
+  /** Ratio |F_tangent| / (mu * |F_normal|); >= 0.92 indicates active Coulomb slip. */
+  frictionRatio: number;
+  slipping: boolean;
+}
+
 export interface ImportedSample {
   timeS: number;
   qpos: number[];
@@ -19,6 +29,8 @@ export interface ImportedSample {
   referenceM?: ImportedVector;
   // 每个 geom 的世界位姿为米制 xyz 和 xyzw 四元数。
   geomPoses: Float32Array;
+  actuatorForces?: number[];
+  contacts?: ImportedContactForce[];
 }
 export interface ImportedInitialPose {
   initial: ImportedSample;
@@ -65,11 +77,44 @@ export function controlSequenceIssue(settings: Pick<ImportedRunSettings, "sequen
   }
   return "";
 }
+export interface ClosedLoopStabilizerConfig {
+  mode: "off" | "attitude_hover" | "cruise_speed";
+  targetAltitudeM?: number;
+  targetSpeedMS?: number;
+}
+
+export interface ImportedLiveResetOptions {
+  pointId: string;
+  referencePointId?: string;
+  keyframe?: string;
+}
+
+export interface ImportedLiveStepOptions {
+  steps: number;
+  controls: number[];
+  pointId: string;
+  referencePointId?: string;
+  perturbForceWorldN?: ImportedVector;
+  stabilizer?: ClosedLoopStabilizerConfig;
+}
+
 export interface ImportedPhysics {
   info: ImportedModelInfo;
   previewKeyframe(name: string): Promise<ImportedInitialPose>;
   run(settings: ImportedRunSettings): Promise<ImportedSample[]>;
+  liveReset?(options: ImportedLiveResetOptions): Promise<ImportedSample>;
+  liveStep?(options: ImportedLiveStepOptions): Promise<ImportedSample>;
   dispose(): void;
 }
-export type ImportedWorkerRequest = { type: "open"; bundle: ModelBundle } | { type: "pose"; name: string } | { type: "run"; settings: ImportedRunSettings };
-export type ImportedWorkerResponse = { type: "loaded"; info: ImportedModelInfo } | { type: "pose"; state: ImportedInitialPose } | { type: "ran"; samples: ImportedSample[] } | { type: "error"; message: string };
+export type ImportedWorkerRequest =
+  | { type: "open"; bundle: ModelBundle }
+  | { type: "pose"; name: string }
+  | { type: "run"; settings: ImportedRunSettings }
+  | { type: "live_reset"; options: ImportedLiveResetOptions }
+  | { type: "live_step"; options: ImportedLiveStepOptions };
+export type ImportedWorkerResponse =
+  | { type: "loaded"; info: ImportedModelInfo }
+  | { type: "pose"; state: ImportedInitialPose }
+  | { type: "ran"; samples: ImportedSample[] }
+  | { type: "live_sample"; sample: ImportedSample }
+  | { type: "error"; message: string };

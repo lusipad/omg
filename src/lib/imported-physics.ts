@@ -57,6 +57,16 @@ export async function loadImportedPhysics(bundle: ModelBundle, signal?: AbortSig
         if (result.type !== "ran") throw new Error("计算线程未返回仿真结果。");
         return result.samples;
       },
+      async liveReset(options) {
+        const result = await request({ type: "live_reset", options }, 10_000);
+        if (result.type !== "live_sample") throw new Error("计算线程未返回实时初始帧。");
+        return result.sample;
+      },
+      async liveStep(options) {
+        const result = await request({ type: "live_step", options }, 10_000);
+        if (result.type !== "live_sample") throw new Error("计算线程未返回实时步进帧。");
+        return result.sample;
+      },
       dispose: onAbort,
     };
   } catch (error) {

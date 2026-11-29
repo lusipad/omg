@@ -342,6 +342,12 @@ export const FUNCTIONAL_LAYERS: readonly FunctionalLayerDef[] = [
 ];
 
 export function classifyNodeFunctionalLayer(pkg?: DevicePackage): FunctionalLayerId {
+  const locator = pkg?.source?.locator ?? "";
+  if (locator.includes("layer:actuator")) return "actuator";
+  if (locator.includes("layer:transmission")) return "transmission";
+  if (locator.includes("layer:guide")) return "guide";
+  if (locator.includes("layer:skeleton")) return "skeleton";
+
   const shape = pkg?.primitive?.shape;
   if (shape === "linear_rail_block") return "guide";
   if (shape === "lead_screw") return "transmission";

@@ -24,6 +24,14 @@ port.onmessage = async ({ data }) => {
       if (!physics) throw new Error("请先编译模型。");
       const state = physics.previewKeyframe(data.name);
       port.postMessage({ type: "pose", state }, [state.initial.geomPoses.buffer as ArrayBuffer]);
+    } else if (data.type === "live_reset") {
+      if (!physics) throw new Error("请先编译模型。");
+      const sample = physics.liveReset(data.options);
+      port.postMessage({ type: "live_sample", sample }, [sample.geomPoses.buffer as ArrayBuffer]);
+    } else if (data.type === "live_step") {
+      if (!physics) throw new Error("请先编译模型。");
+      const sample = physics.liveStep(data.options);
+      port.postMessage({ type: "live_sample", sample }, [sample.geomPoses.buffer as ArrayBuffer]);
     } else {
       if (!physics) throw new Error("请先编译模型。");
       const samples = physics.run(data.settings);

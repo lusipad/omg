@@ -330,66 +330,81 @@ export default function PrimitivePartCreator({
   const geometryEntries = Object.entries(PRIMITIVE_SHAPE_LABELS).filter(([, m]) => m.group === "geometry");
   const industrialEntries = Object.entries(PRIMITIVE_SHAPE_LABELS).filter(([, m]) => m.group === "industrial");
   const meshEntries = Object.entries(PRIMITIVE_SHAPE_LABELS).filter(([, m]) => m.group === "mesh");
+  const activeShapeMeta = PRIMITIVE_SHAPE_LABELS[shape];
 
   return (
     <section aria-label="创建参数化三维基本件" className="min-w-0 space-y-3 text-xs">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="sm:col-span-2">
-          <span className="field-label">基本件类别与几何基元</span>
-          <select
-            aria-label="基本件类别"
-            className="h-9 w-full rounded-md border bg-background px-2 text-xs"
-            value={shape}
-            onChange={(e) => switchShape(e.target.value as ShapeKind)}
-          >
-            <optgroup label="一、基础几何积木">
-              {geometryEntries.map(([id, meta]) => (
-                <option key={id} value={id}>{meta.label} — {meta.hint}</option>
-              ))}
-            </optgroup>
-            <optgroup label="二、工业标准机械基元">
-              {industrialEntries.map(([id, meta]) => (
-                <option key={id} value={id}>{meta.label} — {meta.hint}</option>
-              ))}
-            </optgroup>
-            <optgroup label="三、导入外部网格文件">
-              {meshEntries.map(([id, meta]) => (
-                <option key={id} value={id}>{meta.label} — {meta.hint}</option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
-
-        <label>
-          <span className="field-label">基本件型号名称</span>
-          <Input value={model} onChange={(e) => setModel(e.target.value)} />
-        </label>
-        <div className="grid grid-cols-3 gap-2">
-          <label>
-            <span className="field-label">系列 / 制造方</span>
-            <Input value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} />
-          </label>
-          <label>
-            <span className="field-label">修订号</span>
-            <Input value={revision} onChange={(e) => setRevision(e.target.value)} />
-          </label>
-          <label>
-            <span className="field-label">表面材质</span>
-            <select
-              aria-label="表面材质"
-              className="h-9 w-full rounded-md border bg-background px-2 text-xs"
-              value={finish}
-              onChange={(e) => setFinish(e.target.value as PrimitiveFinish)}
-            >
-              {FINISH_OPTIONS.map((f) => (
-                <option key={f.value} value={f.value}>{f.label}</option>
-              ))}
-            </select>
-          </label>
+      {/* 1. Grouped Visual Shape Picker Pills */}
+      <div className="space-y-2 rounded-md border bg-background/50 p-2.5">
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-muted-foreground">基础几何</div>
+          <div className="flex flex-wrap gap-1.5">
+            {geometryEntries.map(([id, meta]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={shape === id}
+                onClick={() => switchShape(id as ShapeKind)}
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  shape === id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background/60 text-foreground/85 hover:border-primary/40 hover:bg-accent/40"
+                }`}
+              >
+                {meta.label}
+              </button>
+            ))}
+          </div>
         </div>
+
+        <div className="space-y-1.5">
+          <div className="text-[11px] font-medium text-muted-foreground">标准机械件 &amp; 外部模型</div>
+          <div className="flex flex-wrap gap-1.5">
+            {[...industrialEntries, ...meshEntries].map(([id, meta]) => (
+              <button
+                key={id}
+                type="button"
+                aria-pressed={shape === id}
+                onClick={() => switchShape(id as ShapeKind)}
+                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                  shape === id
+                    ? "border-primary bg-primary text-primary-foreground"
+                    : "bg-background/60 text-foreground/85 hover:border-primary/40 hover:bg-accent/40"
+                }`}
+              >
+                {meta.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {activeShapeMeta && (
+          <p className="text-[11px] text-primary">{activeShapeMeta.label}：{activeShapeMeta.hint}</p>
+        )}
       </div>
 
-      {/* Dynamic Dimension Controls */}
+      {/* 2. Essential Fields: Name & Material */}
+      <div className="grid gap-2.5 sm:grid-cols-2">
+        <label>
+          <span className="field-label">零件名称</span>
+          <Input className="h-8 text-xs" value={model} onChange={(e) => setModel(e.target.value)} />
+        </label>
+        <label>
+          <span className="field-label">表面材质</span>
+          <select
+            aria-label="表面材质"
+            className="h-8 w-full rounded-md border bg-background px-2 text-xs"
+            value={finish}
+            onChange={(e) => setFinish(e.target.value as PrimitiveFinish)}
+          >
+            {FINISH_OPTIONS.map((f) => (
+              <option key={f.value} value={f.value}>{f.label}</option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {/* 3. Dynamic Dimension Controls */}
       <div className="grid gap-2 rounded-md border bg-background/50 p-3 sm:grid-cols-4">
         {shape === "extrusion_profile" && (
           <label>
@@ -422,7 +437,7 @@ export default function PrimitivePartCreator({
         )}
 
         {shape === "external_mesh" && (
-          <div className="sm:col-span-4 space-y-2 border-b pb-2">
+          <div className="space-y-2 border-b pb-2 sm:col-span-4">
             <input
               ref={fileRef}
               type="file"
@@ -441,7 +456,7 @@ export default function PrimitivePartCreator({
               </Button>
               {extMeshPath && <span className="text-primary">已加载：{extMeshPath}</span>}
               <label className="ml-auto flex items-center gap-1.5">
-                <span>源文件单位转毫米倍率</span>
+                <span>单位转毫米倍率</span>
                 <Input className="h-7 w-20 text-xs" value={extUnitScale} onChange={(e) => setExtUnitScale(e.target.value)} />
               </label>
             </div>
@@ -519,68 +534,90 @@ export default function PrimitivePartCreator({
         )}
       </div>
 
-      {/* Motion Joint Capability */}
-      <div className="grid gap-2 rounded-md border bg-background/50 p-3 sm:grid-cols-4">
-        <label>
-          <span className="field-label">可动关节副类型</span>
-          <select
-            aria-label="可动关节副类型"
-            className="h-8 w-full rounded border bg-background px-2 text-xs"
-            value={jointType}
-            onChange={(e) => setJointType(e.target.value as "fixed" | "slide" | "hinge")}
-          >
-            <option value="fixed">fixed（刚性固连）</option>
-            <option value="slide">slide（直线滑动副 · mm）</option>
-            <option value="hinge">hinge（旋转回转副 · °）</option>
-          </select>
-        </label>
-        {jointType !== "fixed" && (
-          <>
-            <label>
-              <span className="field-label">运动方向轴</span>
-              <select
-                className="h-8 w-full rounded border bg-background px-2 text-xs"
-                value={jointAxis}
-                onChange={(e) => setJointAxis(e.target.value as AxisDir)}
-              >
-                <option value="x">X 轴</option>
-                <option value="y">Y 轴</option>
-                <option value="z">Z 轴</option>
-              </select>
-            </label>
-            <label>
-              <span className="field-label">下限 ({jointType === "slide" ? "mm" : "°"})</span>
-              <Input className="h-8 text-xs" value={rangeMin} onChange={(e) => setRangeMin(e.target.value)} />
-            </label>
-            <label>
-              <span className="field-label">上限 ({jointType === "slide" ? "mm" : "°"})</span>
-              <Input className="h-8 text-xs" value={rangeMax} onChange={(e) => setRangeMax(e.target.value)} />
-            </label>
-          </>
-        )}
-      </div>
-
-      {/* Optional Modelica Behavior Binding */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
-        <label className="inline-flex cursor-pointer items-center gap-2">
-          <input
-            type="checkbox"
-            checked={bindBehavior}
-            onChange={(e) => setBindBehavior(e.target.checked)}
-          />
-          <span>同时绑定 Modelica 动力学模型（供机电控闭环仿真复用）</span>
-        </label>
-        {bindBehavior && shape !== "lead_screw" && shape !== "servo_motor_body" && (
-          <label className="flex items-center gap-1.5">
-            <span>移动质量 (kg)</span>
-            <Input className="h-7 w-20 text-xs" value={massKgText} onChange={(e) => setMassKgText(e.target.value)} />
+      {/* 4. Collapsible Motion Joint Settings */}
+      <details className="rounded-md border bg-background/40 p-2.5 text-xs">
+        <summary className="cursor-pointer select-none font-medium text-foreground">
+          运动关节（当前：{jointType === "fixed" ? "固定不动" : jointType === "slide" ? "直线滑动" : "旋转关节"}）
+        </summary>
+        <div className="mt-2.5 grid gap-2 sm:grid-cols-4">
+          <label>
+            <span className="field-label">关节副类型</span>
+            <select
+              aria-label="可动关节副类型"
+              className="h-8 w-full rounded border bg-background px-2 text-xs"
+              value={jointType}
+              onChange={(e) => setJointType(e.target.value as "fixed" | "slide" | "hinge")}
+            >
+              <option value="fixed">固定不动</option>
+              <option value="slide">直线滑动 · mm</option>
+              <option value="hinge">旋转关节 · °</option>
+            </select>
           </label>
-        )}
-      </div>
+          {jointType !== "fixed" && (
+            <>
+              <label>
+                <span className="field-label">运动方向轴</span>
+                <select
+                  className="h-8 w-full rounded border bg-background px-2 text-xs"
+                  value={jointAxis}
+                  onChange={(e) => setJointAxis(e.target.value as AxisDir)}
+                >
+                  <option value="x">X 轴</option>
+                  <option value="y">Y 轴</option>
+                  <option value="z">Z 轴</option>
+                </select>
+              </label>
+              <label>
+                <span className="field-label">下限 ({jointType === "slide" ? "mm" : "°"})</span>
+                <Input className="h-8 text-xs" value={rangeMin} onChange={(e) => setRangeMin(e.target.value)} />
+              </label>
+              <label>
+                <span className="field-label">上限 ({jointType === "slide" ? "mm" : "°"})</span>
+                <Input className="h-8 text-xs" value={rangeMax} onChange={(e) => setRangeMax(e.target.value)} />
+              </label>
+            </>
+          )}
+        </div>
+      </details>
+
+      {/* 5. Collapsible Engineering Metadata & Modelica Binding */}
+      <details className="rounded-md border bg-background/40 p-2.5 text-xs">
+        <summary className="cursor-pointer select-none font-medium text-muted-foreground hover:text-foreground">
+          高级工程属性（品牌 / 修订 / Modelica 绑定）
+        </summary>
+        <div className="mt-2.5 space-y-2.5">
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label>
+              <span className="field-label">系列 / 制造方</span>
+              <Input className="h-8 text-xs" value={manufacturer} onChange={(e) => setManufacturer(e.target.value)} />
+            </label>
+            <label>
+              <span className="field-label">修订号</span>
+              <Input className="h-8 text-xs" value={revision} onChange={(e) => setRevision(e.target.value)} />
+            </label>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background/50 px-2.5 py-2">
+            <label className="inline-flex cursor-pointer items-center gap-2">
+              <input
+                type="checkbox"
+                checked={bindBehavior}
+                onChange={(e) => setBindBehavior(e.target.checked)}
+              />
+              <span>绑定 Modelica 动力学行为（供闭环仿真复用）</span>
+            </label>
+            {bindBehavior && shape !== "lead_screw" && shape !== "servo_motor_body" && (
+              <label className="flex items-center gap-1.5">
+                <span>移动质量 (kg)</span>
+                <Input className="h-7 w-20 text-xs" value={massKgText} onChange={(e) => setMassKgText(e.target.value)} />
+              </label>
+            )}
+          </div>
+        </div>
+      </details>
 
       <p className="flex items-center gap-1.5 text-[11px] text-muted-foreground">
         <Box className="size-3.5 text-primary" />
-        自动生成标准化机械安装点（top / bottom / pos_x / neg_x / pos_y / neg_y / center），可直接与其他基本件拼装、联动和做爆炸视图。
+        创建后自动生成六面标准安装点，可直接与现有零件吸附拼装。
       </p>
 
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}

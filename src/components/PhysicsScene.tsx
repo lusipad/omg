@@ -2,16 +2,24 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { RotateCcw } from "lucide-react";
-import type { ImportedModelInfo } from "@contracts/imported-physics";
+import type { ImportedContactForce, ImportedModelInfo } from "@contracts/imported-physics";
 import { Button } from "@/components/ui/button";
 
 type Geometry = ImportedModelInfo["geometry"];
-export interface SceneSample { pointM: [number, number, number]; geomPoses: ArrayLike<number> }
+export interface SceneSample {
+  pointM: [number, number, number];
+  geomPoses: ArrayLike<number>;
+  contacts?: ImportedContactForce[];
+}
 type Props = {
   geometry: Geometry; sample: SceneSample; trail: SceneSample[];
+  ghostPointsM?: readonly (readonly [number, number, number])[];
+  ghostLabel?: string;
+  showContacts?: boolean;
   title: string; pointName: string; coordinateLabel: string; unit?: "m" | "mm"; worktable?: boolean; focus?: string;
 };
-const trailColor = "#62d9bd", tipColor = "#ff906c";
+const trailColor = "#62d9bd", tipColor = "#ff906c", ghostTrailColor = "#fbbf24";
+const gripForceColor = new THREE.Color("#34d399"), slipForceColor = new THREE.Color("#fb7185");
 
 function primitive(geom: Geometry["geoms"][number], extent: number) {
   const [x, y, z] = geom.size;
@@ -127,6 +135,10 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   });
   scene.add(robot);
   const path = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: trailColor }));
+  const ghostPath = new THREE.Line(
+    new THREE.BufferGeometry(),
+    new THREE.LineBasicMaterial({ color: ghostTrailColor, transparent: true, opacity: 0.72 }),
+  );
   const tip = new THREE.Mesh(new THREE.SphereGeometry(worktable ? 0.0037 : 1, 12, 8),
     new THREE.MeshBasicMaterial({ color: tipColor, depthTest: worktable, depthWrite: worktable }));
   if (!worktable) tip.renderOrder = 2;
@@ -139,7 +151,14 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   // A MuJoCo plane may be unlimited. Keep finite model geometry in frame.
   const subject = pieces.map((piece, index) => ({ piece, index })).filter(({ index }) => geometry.geoms[index].kind !== "plane");
   const fitted = subject.length ? subject : pieces.map((piece, index) => ({ piece, index }));
-  scene.add(path, tip);
+  const contactGroup = new THREE.Group();
+  const contactArrows = Array.from({ length: 16 }, () => {
+    const arrow = new THREE.ArrowHelper(new THREE.Vector3(0, 0, 1), new THREE.Vector3(), 0.05, 0x34d399, 0.015, 0.009);
+    arrow.visible = false;
+    contactGroup.add(arrow);
+    return arrow;
+  });
+  scene.add(path, ghostPath, contactGroup, tip);
 
   let frame = 0, positioned = false, framed = false, userCamera = false;
   let aspect = 1, halfHeight = 0.25;
@@ -219,12 +238,35 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   resize();
   return {
     resetView, resize,
-    setPose(sample: SceneSample) {
+    setPose(sample: SceneSample, showContacts = false) {
       pieces.forEach((piece, index) => {
         piece.position.fromArray(sample.geomPoses, index * 7);
         piece.quaternion.fromArray(sample.geomPoses, index * 7 + 3);
       });
       tip.position.fromArray(sample.pointM);
+      const contacts = showContacts && sample.contacts ? sample.contacts : [];
+      const tmpDir = new THREE.Vector3();
+      for (let i = 0; i < contactArrows.length; i++) {
+        const arrow = contactArrows[i]!;
+        const c = contacts[i];
+        if (!c) {
+          arrow.visible = false;
+          continue;
+        }
+        const [fx, fy, fz] = c.forceWorldN;
+        const fMag = Math.hypot(fx, fy, fz);
+        if (fMag < 0.03) {
+          arrow.visible = false;
+          continue;
+        }
+        tmpDir.set(fx / fMag, fy / fMag, fz / fMag);
+        const lenM = Math.max(extent * 0.055, Math.min(extent * 0.38, Math.log1p(fMag) * extent * 0.095));
+        arrow.position.set(c.posM[0], c.posM[1], c.posM[2]);
+        arrow.setDirection(tmpDir);
+        arrow.setLength(lenM, lenM * 0.28, lenM * 0.16);
+        arrow.setColor(c.slipping ? slipForceColor : gripForceColor);
+        arrow.visible = true;
+      }
       positioned = true;
       invalidate();
     },
@@ -251,6 +293,24 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
       if (!userCamera) framed = false;
       invalidate();
     },
+    setGhostTrail(ghostPointsM?: readonly (readonly [number, number, number])[]) {
+      ghostPath.geometry.dispose();
+      ghostPath.geometry = new THREE.BufferGeometry();
+      if (ghostPointsM && ghostPointsM.length > 1) {
+        const pts = new Float32Array(ghostPointsM.length * 3);
+        ghostPointsM.forEach((pt, idx) => {
+          pts[idx * 3] = pt[0];
+          pts[idx * 3 + 1] = pt[1];
+          pts[idx * 3 + 2] = pt[2];
+        });
+        ghostPath.geometry.setAttribute("position", new THREE.BufferAttribute(pts, 3));
+        ghostPath.geometry.computeBoundingBox();
+        ghostPath.visible = true;
+      } else {
+        ghostPath.visible = false;
+      }
+      invalidate();
+    },
     dispose() {
       cancelAnimationFrame(frame);
       observer.disconnect();
@@ -263,6 +323,8 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
       grid?.dispose(); axes.dispose();
       floor?.geometry.dispose(); floor?.material.dispose();
       path.geometry.dispose(); path.material.dispose();
+      ghostPath.geometry.dispose(); ghostPath.material.dispose();
+      for (const arrow of contactArrows) arrow.dispose();
       tip.geometry.dispose(); tip.material.dispose();
       key.shadow.dispose();
       renderer.dispose();
@@ -311,7 +373,20 @@ function Projection({ trail, sample, side, unit, pointName, minimumSpan }: {
   </figure>;
 }
 
-export default function PhysicsScene({ geometry, sample, trail, title, pointName, coordinateLabel, unit = "m", worktable = false, focus }: Props) {
+export default function PhysicsScene({
+  geometry,
+  sample,
+  trail,
+  ghostPointsM,
+  ghostLabel,
+  showContacts = false,
+  title,
+  pointName,
+  coordinateLabel,
+  unit = "m",
+  worktable = false,
+  focus,
+}: Props) {
   const view = useRef<ReturnType<typeof createView> | null>(null);
   const [unavailable, setUnavailable] = useState(false);
   const mount = useCallback((parent: HTMLDivElement | null) => {
@@ -339,7 +414,8 @@ export default function PhysicsScene({ geometry, sample, trail, title, pointName
     };
   }, [geometry, title, worktable]);
   useEffect(() => { view.current?.setTrail(trail); }, [geometry, trail]);
-  useEffect(() => { view.current?.setPose(sample); }, [geometry, sample]);
+  useEffect(() => { view.current?.setGhostTrail(ghostPointsM); }, [geometry, ghostPointsM]);
+  useEffect(() => { view.current?.setPose(sample, showContacts); }, [geometry, sample, showContacts]);
   useEffect(() => { if (focus) view.current?.resetView(); }, [geometry, focus]);
 
   return <figure className="min-w-0 overflow-hidden rounded-md border bg-background">
@@ -355,7 +431,21 @@ export default function PhysicsScene({ geometry, sample, trail, title, pointName
           minimumSpan={worktable ? 0.02 : Math.max(1e-9, geometry.extentM * 0.03)} />)}</div>
     </div>}
     <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-3 py-2 text-[11px] text-muted-foreground">
-      <span className="flex items-center gap-2"><i className="h-0.5 w-4" style={{ backgroundColor: trailColor }} />{pointName}轨迹 <i className="ml-1 h-2 w-2 rounded-full" style={{ backgroundColor: tipColor }} />当前{pointName}</span>
+      <span className="flex flex-wrap items-center gap-2">
+        <i className="h-0.5 w-4" style={{ backgroundColor: trailColor }} />{pointName}轨迹
+        {ghostPointsM && ghostPointsM.length > 1 && (
+          <>
+            <i className="ml-1 h-0.5 w-4" style={{ backgroundColor: ghostTrailColor }} />
+            <span>{ghostLabel ?? "对比基准轨迹"}</span>
+          </>
+        )}
+        <i className="ml-1 h-2 w-2 rounded-full" style={{ backgroundColor: tipColor }} />当前{pointName}
+        {showContacts && (sample.contacts?.length ?? 0) > 0 && (
+          <span className="ml-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+            接触力 {sample.contacts!.length} 点 (绿=静抓地 / 红=打滑)
+          </span>
+        )}
+      </span>
       <output aria-label={coordinateLabel} aria-live="off" className="mono text-foreground/85">
         X {coordinate(sample.pointM[0], unit)} · Y {coordinate(sample.pointM[1], unit)} · Z {coordinate(sample.pointM[2], unit)} {unit}
       </output>
