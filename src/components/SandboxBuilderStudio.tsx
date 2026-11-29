@@ -90,11 +90,16 @@ import { Input } from "@/components/ui/input";
 import { IS_PAGES } from "@/const";
 import { downloadBlob } from "@/lib/download";
 import { describeModel, putModelBundle } from "@/lib/model-files";
+import {
+  LEARNING_TOPICS,
+  type LearningTopicId,
+  type ShowcaseTemplateId,
+} from "@/lib/learning-topics";
 import L3MultiphysicsBench, { type L3BenchDomain } from "./L3MultiphysicsBench";
+import PrincipleToPracticeHub from "./PrincipleToPracticeHub";
 import PrimitivePartCreator from "./PrimitivePartCreator";
 import { SandboxBlockIcon } from "./SandboxBlockIcon";
 import SandboxViewport3D from "./SandboxViewport3D";
-import StudioStartGallery, { type ShowcaseTemplateId } from "./StudioStartGallery";
 import { VisionIntakePanel } from "./VisionIntakePanel";
 
 const MujocoSandboxArena = lazy(() => import("./MujocoSandboxArena"));
@@ -106,7 +111,7 @@ export interface SandboxBuilderStudioProps {
   onNavigate: (route: StudioRoute, message?: string) => void;
 }
 
-type StudioStage = "start" | "build" | "simulate" | "l3";
+type StudioStage = "learn" | "build" | "simulate" | "l3";
 type PaletteFilter = "all" | "frame" | "motion" | "actuator" | "sensor" | "modules";
 
 interface MachineEditorSession {
@@ -206,7 +211,7 @@ function makeInitialSession(initialChallengeId?: string): { stage: StudioStage; 
   }
   const preset = loadUniversalArchetype("reusable-tvc-rocket");
   return {
-    stage: "start",
+    stage: "learn",
     session: {
       workspace: preset.workspace,
       assembly: preset.assembly,
@@ -226,6 +231,8 @@ export default function SandboxBuilderStudio({
   const initialState = useMemo(() => makeInitialSession(initialChallengeId), [initialChallengeId]);
 
   const [stage, setStage] = useState<StudioStage>(initialState.stage);
+  const [activeTopicId, setActiveTopicId] = useState<LearningTopicId | null>(null);
+  const [learningStep, setLearningStep] = useState<1 | 2 | 3 | 4>(1);
   const [l3Domain, setL3Domain] = useState<L3BenchDomain>("pmsm");
   const [session, setSession] = useState<MachineEditorSession>(initialState.session);
   const [customModules, setCustomModules] = useState<CustomModuleRecord[]>(readCustomModules);
@@ -498,12 +505,22 @@ export default function SandboxBuilderStudio({
     setHoverHint(`已吸合到「${best.parentLabel}」的 ${best.mountLabel}`);
   }
 
-  function startBlankCanvas(labId: FromZeroLabId | "" = "") {
+  function loadShowcaseData(id: ShowcaseTemplateId) {
+    return id === "gantry-mill"
+      ? buildGantryMillTemplate()
+      : id === "pmsm-cutaway-drive"
+        ? buildL3PmsmCutawayDriveTemplate()
+        : loadUniversalArchetype(id);
+  }
+
+  function startBlankCanvas(labId: FromZeroLabId | "" = "", keepTopicId: LearningTopicId | null = null) {
     setError("");
     const zero = createZeroBlankSandbox();
     pushSessionUpdate(zero.workspace, zero.assembly);
     setFromZeroLabId(labId);
     setLabEngineModuleId("");
+    setActiveTopicId(keepTopicId);
+    if (keepTopicId) setLearningStep(3);
     setArmedItem(null);
     setSelectedNodeId("");
     setPreferredParentId("");
@@ -517,15 +534,11 @@ export default function SandboxBuilderStudio({
 
   function handleLoadShowcase(id: ShowcaseTemplateId, targetStage: "build" | "simulate") {
     setError("");
-    const loaded =
-      id === "gantry-mill"
-        ? buildGantryMillTemplate()
-        : id === "pmsm-cutaway-drive"
-          ? buildL3PmsmCutawayDriveTemplate()
-          : loadUniversalArchetype(id);
+    const loaded = loadShowcaseData(id);
     pushSessionUpdate(loaded.workspace, loaded.assembly);
     setFromZeroLabId("");
     setLabEngineModuleId("");
+    setActiveTopicId(null);
     setArmedItem(null);
     setSelectedNodeId("");
     setPreferredParentId("");
@@ -539,6 +552,78 @@ export default function SandboxBuilderStudio({
     );
     setStage(targetStage);
     setFitToken((n) => n + 1);
+  }
+
+  function handleSelectTopic(topicId: LearningTopicId | null) {
+    setError("");
+    setArmedItem(null);
+    setActiveTopicId(topicId);
+    setLearningStep(1);
+    setStage("learn");
+  }
+
+  function handleEnterDissect(topicId: LearningTopicId) {
+    const topic = LEARNING_TOPICS.find((t) => t.id === topicId);
+    if (!topic) return;
+    setError("");
+    const loaded = loadShowcaseData(topic.templateId);
+    pushSessionUpdate(loaded.workspace, loaded.assembly);
+    setFromZeroLabId("");
+    setLabEngineModuleId("");
+    setActiveTopicId(topicId);
+    setLearningStep(2);
+    setArmedItem(null);
+    setPreferredParentId("");
+    setXrayMode(true);
+    setExplodePct(38);
+    const firstSpot = topic.hotspots[0];
+    setSelectedNodeId(firstSpot?.nodeId ?? "");
+    setHoverHint(firstSpot ? `${firstSpot.label}：${firstSpot.note}` : "");
+    setStage("build");
+    setFitToken((n) => n + 1);
+  }
+
+  function handleEnterGuidedBuild(topicId: LearningTopicId) {
+    const topic = LEARNING_TOPICS.find((t) => t.id === topicId);
+    if (!topic) return;
+    if (topic.labId) {
+      startBlankCanvas(topic.labId, topicId);
+      return;
+    }
+    setError("");
+    const loaded = loadShowcaseData(topic.templateId);
+    pushSessionUpdate(loaded.workspace, loaded.assembly);
+    setFromZeroLabId("");
+    setLabEngineModuleId("");
+    setActiveTopicId(topicId);
+    setLearningStep(3);
+    setArmedItem(null);
+    setPreferredParentId("");
+    setXrayMode(true);
+    setExplodePct(20);
+    setSelectedNodeId(topic.hotspots[topic.hotspots.length - 1]?.nodeId ?? "");
+    setHoverHint("可点选右栏零件修改尺寸、材质或关节属性，准备就绪后进入「④ 真物理验收」");
+    setStage("build");
+    setFitToken((n) => n + 1);
+  }
+
+  function handleEnterTopicVerify(topicId: LearningTopicId, mode?: "mujoco" | "l3") {
+    const topic = LEARNING_TOPICS.find((t) => t.id === topicId);
+    if (!topic) return;
+    setError("");
+    setArmedItem(null);
+    setActiveTopicId(topicId);
+    setLearningStep(4);
+    if (mode === "l3" || (!mode && topicId === "pmsm")) {
+      setL3Domain(topic.l3Domain ?? "pmsm");
+      setStage("l3");
+      return;
+    }
+    if (session.assembly.nodes.length === 0) {
+      const loaded = loadShowcaseData(topic.templateId);
+      pushSessionUpdate(loaded.workspace, loaded.assembly);
+    }
+    setStage("simulate");
   }
 
   function handleInspectL3Cutaway(domain: L3BenchDomain) {
@@ -822,59 +907,66 @@ export default function SandboxBuilderStudio({
           : "卡尺已开启 — 依次点击 2 个零件测距"
       : hoverHint;
 
+  const activeTopic = useMemo(
+    () => (activeTopicId ? LEARNING_TOPICS.find((t) => t.id === activeTopicId) ?? null : null),
+    [activeTopicId],
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      {/* Compact Single-Row Studio Header */}
-      <header className="surface flex shrink-0 items-center justify-between gap-2 overflow-x-auto px-2.5 py-1.5">
-        <div className="flex min-w-0 items-center gap-1.5">
+      {/* Compact Single-Row 3-Tab Studio Header */}
+      <header className="surface flex shrink-0 flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 md:flex-nowrap">
+        <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
           <h1 className="flex shrink-0 items-center gap-1 text-sm font-semibold text-foreground">
             <Blocks className="size-4 text-primary" />
             <span>构元</span>
           </h1>
-          <Button
-            size="sm"
-            variant="outline"
-            className="h-7 max-w-[7.5rem] gap-1 px-2 text-xs lg:max-w-[12rem]"
-            onClick={() => {
-              setSaveNameDraft(session.assembly.name);
-              setLibraryOpen(true);
-            }}
-          >
-            <FolderOpen className="size-3.5 shrink-0 text-primary" />
-            <span className="truncate">{session.assembly.name}</span>
-          </Button>
+          {stage !== "learn" && (
+            <Button
+              size="sm"
+              variant="outline"
+              className="hidden h-7 max-w-[8rem] gap-1 px-2 text-xs sm:inline-flex lg:max-w-[13rem]"
+              onClick={() => {
+                setSaveNameDraft(session.assembly.name);
+                setLibraryOpen(true);
+              }}
+            >
+              <FolderOpen className="size-3.5 shrink-0 text-primary" />
+              <span className="truncate">{session.assembly.name}</span>
+            </Button>
+          )}
         </div>
 
-        {/* 4 Compact Stage Tabs */}
+        {/* 3 Clean Primary Stages: Principle Route | Free Build | Physics Simulation */}
         <div role="tablist" aria-label="造物工作流阶段" className="flex shrink-0 items-center gap-0.5 rounded-md border bg-background/70 p-0.5">
           <Button
             size="sm"
             role="tab"
-            aria-label="起点与样机"
-            aria-selected={stage === "start"}
-            variant={stage === "start" ? "default" : "ghost"}
-            className="h-7 whitespace-nowrap px-2 text-xs"
+            aria-label="原理路线"
+            aria-selected={stage === "learn"}
+            variant={stage === "learn" ? "default" : "ghost"}
+            className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
               setArmedItem(null);
-              setStage("start");
+              setStage("learn");
             }}
           >
-            <Compass className="size-3.5" /> 起点
+            <Sparkles className="size-3.5" /> 原理路线
           </Button>
           <Button
             size="sm"
             role="tab"
-            aria-label="拼装设计"
+            aria-label="自由拼装"
             aria-selected={stage === "build"}
             variant={stage === "build" ? "default" : "ghost"}
-            className="h-7 whitespace-nowrap px-2 text-xs"
+            className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
               setArmedItem(null);
               setStage("build");
               setFitToken((n) => n + 1);
             }}
           >
-            <Blocks className="size-3.5" /> 拼装
+            <Blocks className="size-3.5" /> 自由拼装
             <span className="ml-0.5 rounded bg-background/40 px-1 text-[10px]">
               {session.assembly.nodes.length}
             </span>
@@ -883,29 +975,15 @@ export default function SandboxBuilderStudio({
             size="sm"
             role="tab"
             aria-label="物理仿真"
-            aria-selected={stage === "simulate"}
-            variant={stage === "simulate" ? "default" : "ghost"}
-            className="h-7 whitespace-nowrap px-2 text-xs"
+            aria-selected={stage === "simulate" || stage === "l3"}
+            variant={stage === "simulate" || stage === "l3" ? "default" : "ghost"}
+            className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
               setArmedItem(null);
               setStage("simulate");
             }}
           >
-            <Play className="size-3.5" /> 仿真
-          </Button>
-          <Button
-            size="sm"
-            role="tab"
-            aria-label="L3 多物理场"
-            aria-selected={stage === "l3"}
-            variant={stage === "l3" ? "default" : "ghost"}
-            className="h-7 whitespace-nowrap px-2 text-xs"
-            onClick={() => {
-              setArmedItem(null);
-              setStage("l3");
-            }}
-          >
-            <Zap className="size-3.5" /> 多物理场
+            <Play className="size-3.5" /> 物理仿真
           </Button>
         </div>
 
@@ -916,7 +994,7 @@ export default function SandboxBuilderStudio({
               <Check className="size-3" /> {saveFeedback}
             </span>
           )}
-          {assemblyAnalysis.interferences.length > 0 && (
+          {stage !== "learn" && assemblyAnalysis.interferences.length > 0 && (
             <Button
               size="sm"
               variant="destructive"
@@ -927,10 +1005,12 @@ export default function SandboxBuilderStudio({
               干涉 ({assemblyAnalysis.interferences.length})
             </Button>
           )}
-          <Button size="sm" variant="outline" className="h-7 whitespace-nowrap px-2 text-xs" onClick={() => setBomOpen(true)}>
-            <Package className="size-3.5" />
-            {session.assembly.nodes.length > 0 ? `BOM ¥${livePhysics.totalCostCny}` : "BOM"}
-          </Button>
+          {stage !== "learn" && (
+            <Button size="sm" variant="outline" className="h-7 whitespace-nowrap px-2 text-xs" onClick={() => setBomOpen(true)}>
+              <Package className="size-3.5" />
+              {session.assembly.nodes.length > 0 ? `BOM ¥${livePhysics.totalCostCny}` : "BOM"}
+            </Button>
+          )}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -938,7 +1018,7 @@ export default function SandboxBuilderStudio({
                 <Wrench className="size-3.5" /> 进阶
               </Button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-60">
+            <DropdownMenuContent align="end" className="w-64">
               <DropdownMenuItem onSelect={() => handleSaveCurrentMachine()} disabled={session.assembly.nodes.length === 0}>
                 <Save /> 保存当前作品到本地
               </DropdownMenuItem>
@@ -952,6 +1032,28 @@ export default function SandboxBuilderStudio({
                 }}
               >
                 <FolderOpen /> 我的已存作品 ({savedMachines.length})
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuLabel>L3 多物理场曲线实验室</DropdownMenuLabel>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setL3Domain("pmsm");
+                  setActiveTopicId("pmsm");
+                  setLearningStep(4);
+                  setStage("l3");
+                }}
+              >
+                <Zap /> 伺服电机机电热与背隙曲线
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  setL3Domain("rocket");
+                  setActiveTopicId("rocket");
+                  setLearningStep(4);
+                  setStage("l3");
+                }}
+              >
+                <Sparkles /> 两级液体火箭跨声速与回收曲线
               </DropdownMenuItem>
               <DropdownMenuSeparator />
               <DropdownMenuLabel>专业多求解器工作台</DropdownMenuLabel>
@@ -975,19 +1077,144 @@ export default function SandboxBuilderStudio({
         </div>
       </header>
 
-      {/* Stage 1: Calm Start & Showcase Hub */}
-      {stage === "start" && (
-        <StudioStartGallery
+      {/* Active 4-Step Learning Progress Strip (shown across Steps ②, ③, ④) */}
+      {activeTopic && stage !== "learn" && (
+        <div
+          aria-label="当前原理到实操路线进度"
+          className="surface flex shrink-0 flex-wrap items-center justify-between gap-2 border-primary/35 bg-primary/[0.07] px-3 py-1.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center gap-1">
+            <span className="mr-1 font-semibold text-foreground">{activeTopic.title}</span>
+            <button
+              type="button"
+              onClick={() => handleSelectTopic(activeTopic.id)}
+              className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
+            >
+              ① 原理
+            </button>
+            <span className="text-muted-foreground">→</span>
+            <button
+              type="button"
+              onClick={() => handleEnterDissect(activeTopic.id)}
+              className={`rounded px-1.5 py-0.5 text-[11px] ${
+                learningStep === 2 && stage === "build"
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              ② 拆真机
+            </button>
+            <span className="text-muted-foreground">→</span>
+            <button
+              type="button"
+              onClick={() => handleEnterGuidedBuild(activeTopic.id)}
+              className={`rounded px-1.5 py-0.5 text-[11px] ${
+                learningStep === 3 && stage === "build"
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              ③ 亲手搭
+            </button>
+            <span className="text-muted-foreground">→</span>
+            <button
+              type="button"
+              onClick={() => handleEnterTopicVerify(activeTopic.id)}
+              className={`rounded px-1.5 py-0.5 text-[11px] ${
+                stage === "simulate" || stage === "l3"
+                  ? "bg-primary font-semibold text-primary-foreground"
+                  : "text-muted-foreground hover:bg-muted hover:text-foreground"
+              }`}
+            >
+              ④ 验收
+            </button>
+          </div>
+
+          {/* Step ② Interactive 3D Dissect Hotspot Pills */}
+          {learningStep === 2 && stage === "build" && (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="text-[11px] text-muted-foreground">核心部件聚焦：</span>
+              {activeTopic.hotspots.map((spot) => (
+                <button
+                  key={spot.nodeId}
+                  type="button"
+                  onClick={() => {
+                    setSelectedNodeId(spot.nodeId);
+                    setHoverHint(`${spot.label}：${spot.note}`);
+                  }}
+                  className={`rounded border px-2 py-0.5 text-[11px] transition-colors ${
+                    selectedNodeId === spot.nodeId
+                      ? "border-primary bg-primary/20 font-medium text-primary"
+                      : "border-border bg-background/60 text-foreground/85 hover:border-primary/40"
+                  }`}
+                >
+                  {spot.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Contextual Next Step CTA */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {learningStep === 2 && stage === "build" && (
+              <Button size="sm" className="h-7 px-2.5 text-xs" onClick={() => handleEnterGuidedBuild(activeTopic.id)}>
+                {activeTopic.labId ? "去 ③ 从零亲手搭" : "去 ③ 拆改参数"} <ArrowRight className="size-3" />
+              </Button>
+            )}
+            {learningStep === 3 && stage === "build" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => handleEnterTopicVerify(activeTopic.id)}
+              >
+                去 ④ 真物理验收 <ArrowRight className="size-3" />
+              </Button>
+            )}
+            {stage === "simulate" && activeTopic.l3Domain && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => handleEnterTopicVerify(activeTopic.id, "l3")}
+              >
+                <Zap className="size-3 text-amber-400" /> 深入 L3 多物理场曲线 →
+              </Button>
+            )}
+            {stage === "l3" && (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-7 px-2.5 text-xs"
+                onClick={() => handleEnterTopicVerify(activeTopic.id, "mujoco")}
+              >
+                ← 切回 MuJoCo 3D
+              </Button>
+            )}
+            <button
+              type="button"
+              aria-label="退出原理路线"
+              title="退出路线引导，进入自由模式"
+              className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground"
+              onClick={() => setActiveTopicId(null)}
+            >
+              <X className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Stage 1: Principle-to-Practice Learning Hub & Interactive Micro-Labs */}
+      {stage === "learn" && (
+        <PrincipleToPracticeHub
+          activeTopicId={activeTopicId}
           savedMachines={savedMachines}
+          onSelectTopic={handleSelectTopic}
+          onEnterDissect={handleEnterDissect}
+          onEnterGuidedBuild={handleEnterGuidedBuild}
+          onEnterVerify={handleEnterTopicVerify}
           onStartBlank={() => startBlankCanvas("")}
-          onStartGuidedLab={(labId) => startBlankCanvas(labId)}
           onLoadShowcase={handleLoadShowcase}
-          onOpenL3Bench={(domain) => {
-            setL3Domain(domain);
-            setArmedItem(null);
-            setStage("l3");
-          }}
-          onInspectCutaway={handleInspectL3Cutaway}
           onOpenSaved={handleOpenSaved}
           onDeleteSaved={(id) => onSaveWorkspace(deleteSandboxMachineFromWorkspace(workspace, id))}
         />
@@ -1375,8 +1602,8 @@ export default function SandboxBuilderStudio({
                   <p className="leading-relaxed text-muted-foreground">
                     点击左侧任意零件或「自定义几何零件」放置第 1 件基准刚体，也可以直接载入成品样机拆改。
                   </p>
-                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setStage("start")}>
-                    <Compass className="size-3.5" /> 打开起点与样机库 →
+                  <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setStage("learn")}>
+                    <Sparkles className="size-3.5" /> 打开原理路线与样机库 →
                   </Button>
                 </div>
               </div>
@@ -1388,7 +1615,7 @@ export default function SandboxBuilderStudio({
               const totalCount = activeLabEval.steps.length;
               const nextStep = activeLabEval.steps.find((s) => !s.done);
               return (
-                <div className="pointer-events-none absolute inset-x-3 bottom-3 z-20 flex justify-center">
+                <div className="pointer-events-none absolute inset-x-3 bottom-10 z-20 flex justify-center">
                   <div className="pointer-events-auto w-full max-w-lg rounded-lg border border-primary/45 bg-[#0c1614]/94 p-3 text-xs shadow-xl backdrop-blur">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-1">
@@ -1422,6 +1649,7 @@ export default function SandboxBuilderStudio({
                           className="h-8 w-full text-xs"
                           onClick={() => {
                             setArmedItem(null);
+                            if (activeTopicId) setLearningStep(4);
                             setStage("simulate");
                           }}
                         >
@@ -2111,7 +2339,7 @@ export default function SandboxBuilderStudio({
               setStage("build");
               setFitToken((n) => n + 1);
             }}
-            onOpenTemplates={() => setStage("start")}
+            onOpenTemplates={() => handleSelectTopic(null)}
             onChangeBaseMobility={(mob) =>
               mutateAssemblyConfig((asm) => setAssemblyBaseMobility(asm, mob))
             }
@@ -2121,12 +2349,27 @@ export default function SandboxBuilderStudio({
 
       {/* Stage 4: L3 Industrial Multi-Physics Coupled Workbench */}
       {stage === "l3" && (
-        <L3MultiphysicsBench
-          key={l3Domain}
-          initialDomain={l3Domain}
-          onInspect3DCutaway={handleInspectL3Cutaway}
-          onSimulate3DMujoco={handleSimulateL3Mujoco}
-        />
+        <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden">
+          {!activeTopic && (
+            <div className="surface flex shrink-0 items-center justify-between gap-2 px-3 py-1.5 text-xs">
+              <span className="font-medium text-foreground">L3 多物理场曲线实验室</span>
+              <div className="flex items-center gap-1.5">
+                <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => handleSelectTopic(null)}>
+                  ← 返回原理路线
+                </Button>
+                <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => setStage("build")}>
+                  去自由拼装
+                </Button>
+              </div>
+            </div>
+          )}
+          <L3MultiphysicsBench
+            key={l3Domain}
+            initialDomain={l3Domain}
+            onInspect3DCutaway={handleInspectL3Cutaway}
+            onSimulate3DMujoco={handleSimulateL3Mujoco}
+          />
+        </div>
       )}
 
       {/* Saved Works Library Modal */}
