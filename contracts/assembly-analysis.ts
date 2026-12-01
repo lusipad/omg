@@ -1,6 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { frameToMatrixMm, solveArticulatedAssembly } from "./articulated-kinematics";
 import type { MechanicalAssembly } from "./mechanical-assembly";
+import { classifyMotorAtomRole } from "./motor-from-zero";
 import { estimatePackagePhysicsMassKg } from "./mujoco-compiler";
 import { primitiveBoundingBoxMm, type PrimitivePartSpec } from "./primitive-parts";
 import { packageKey, type DevicePackage } from "./twin-device";
@@ -350,6 +351,49 @@ export function detectAssemblyInterferences(
   const solved = solveArticulatedAssembly(ws, assembly, { commandOverrides: commands });
   const pkgByKey = new Map(ws.packages.map((p) => [packageKey(p), p]));
   const rawById = new Map(assembly.nodes.map((n) => [n.id, n]));
+  const solvedByPath = new Map(solved.nodes.map((n) => [n.path, n]));
+
+  // Identify coaxial motor-atom cluster root for each motor atom so concentric motor parts don't false-positive
+  const motorClusterRootByPath = new Map<string, string>();
+  for (const sNode of solved.nodes) {
+    const sPkg = sNode.pkg ?? pkgByKey.get(sNode.packageKey);
+    if (!classifyMotorAtomRole(sNode.id, sNode.label, sPkg)) continue;
+    let clusterRoot = sNode.path;
+    let ptr = sNode.parentPath ? solvedByPath.get(sNode.parentPath) : undefined;
+    while (ptr) {
+      const pPkg = ptr.pkg ?? pkgByKey.get(ptr.packageKey);
+      if (!classifyMotorAtomRole(ptr.id, ptr.label, pPkg)) break;
+      clusterRoot = ptr.path;
+      ptr = ptr.parentPath ? solvedByPath.get(ptr.parentPath) : undefined;
+    }
+    motorClusterRootByPath.set(sNode.path, clusterRoot);
+  }
+
+  // Identify coaxial `pump_bay` turbopump subtrees so recessed turbopumps/impellers don't false-positive against yoke or parent tank
+  const pumpBayHousingIdsByPath = new Map<string, ReadonlySet<string>>();
+  const pumpBaySeedRoots = new Map<string, ReadonlySet<string>>();
+  for (const n of assembly.nodes) {
+    if (n.parent?.mount === "pump_bay") {
+      const yokeId = n.parent.node;
+      const tankId = rawById.get(yokeId)?.parent?.node;
+      const housings = new Set<string>([yokeId, ...(tankId ? [tankId] : [])]);
+      pumpBaySeedRoots.set(n.id, housings);
+    }
+  }
+  if (pumpBaySeedRoots.size > 0) {
+    for (const sNode of solved.nodes) {
+      let cur: string | null = sNode.path;
+      while (cur) {
+        const topSeg = cur.split("/")[0]!;
+        const hit = pumpBaySeedRoots.get(cur) ?? pumpBaySeedRoots.get(topSeg);
+        if (hit) {
+          pumpBayHousingIdsByPath.set(sNode.path, hit);
+          break;
+        }
+        cur = solvedByPath.get(cur)?.parentPath ?? null;
+      }
+    }
+  }
 
   const closurePairs = new Set<string>();
   for (const cl of assembly.closures ?? []) {
@@ -403,8 +447,27 @@ export function detectAssemblyInterferences(
       const b = obbs[j]!;
       const rawA = rawById.get(a.nodeId);
       const rawB = rawById.get(b.nodeId);
-      // Exclude direct parent-child mated joints
-      if (rawA?.parent?.node === b.nodeId || rawB?.parent?.node === a.nodeId) continue;
+      const sA = solvedByPath.get(a.nodeId);
+      const sB = solvedByPath.get(b.nodeId);
+      // Exclude direct parent-child mated joints (both top-level and flattened subassemblies)
+      if (
+        rawA?.parent?.node === b.nodeId ||
+        rawB?.parent?.node === a.nodeId ||
+        sA?.parentPath === b.nodeId ||
+        sB?.parentPath === a.nodeId
+      ) {
+        continue;
+      }
+      // Exclude concentric electromagnetic motor atoms belonging to the same motor cluster
+      const mClusterA = motorClusterRootByPath.get(a.nodeId);
+      if (mClusterA && mClusterA === motorClusterRootByPath.get(b.nodeId)) continue;
+      // Exclude coaxial turbopump / impeller subtrees recessed inside gimbal_yoke::pump_bay relative to yoke & parent tank
+      if (
+        pumpBayHousingIdsByPath.get(a.nodeId)?.has(b.nodeId) ||
+        pumpBayHousingIdsByPath.get(b.nodeId)?.has(a.nodeId)
+      ) {
+        continue;
+      }
       // Exclude coupled transmission pairs (e.g. ball_screw coupled to slide carriage on same rail)
       if (rawA?.coupledTo?.path === b.nodeId || rawB?.coupledTo?.path === a.nodeId) continue;
       // Exclude explicit closed-loop / tendon pairs

@@ -739,8 +739,8 @@ function renderArenaWorldbodyXml(arena: ArenaPresetId): { xml: string; payloadSi
     case "launch_complex":
       return {
         xml: [
-          `    <geom name="arena_ground" type="plane" pos="0 0 0" size="8 8 0.05" contype="2" conaffinity="3" condim="4" friction="1.2 0.015 0.003" rgba="0.13 0.19 0.18 1"/>`,
-          `    <geom name="arena_pad" type="box" pos="0 0 0.004" size="0.16 0.16 0.004" contype="2" conaffinity="3" condim="4" friction="1.4 0.02 0.004" rgba="0.24 0.30 0.34 1"/>`,
+          `    <geom name="arena_ground" type="plane" pos="0 0 0" size="8 8 0.05" contype="2" conaffinity="3" condim="4" friction="1.2 0.015 0.003" solref="0.006 1" rgba="0.13 0.19 0.18 1"/>`,
+          `    <geom name="arena_pad" type="box" pos="0 0 0.004" size="0.16 0.16 0.004" contype="2" conaffinity="3" condim="4" friction="1.4 0.02 0.004" solref="0.006 1" rgba="0.24 0.30 0.34 1"/>`,
         ].join("\n"),
       };
     case "flat_ramp": {
@@ -1106,13 +1106,13 @@ export function compileAssemblyToMujoco(
         const limited = Math.abs(pj.range[1] - pj.range[0]) < 360;
         lines.push(
           limited
-            ? `${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" range="${fmt(minR)} ${fmt(maxR)}" damping="0.04" armature="0.002"/>`
+            ? `${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" range="${fmt(minR)} ${fmt(maxR)}" solreflimit="0.008 1" damping="0.04" armature="0.002"/>`
             : `${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" damping="0.04" armature="0.002"/>`,
         );
       } else {
         const minR = (pj.range[0] * Math.PI) / 180;
         const maxR = (pj.range[1] * Math.PI) / 180;
-        lines.push(`${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" range="${fmt(minR)} ${fmt(maxR)}" damping="1.8" armature="0.015"/>`);
+        lines.push(`${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" range="${fmt(minR)} ${fmt(maxR)}" solreflimit="0.008 1" damping="1.8" armature="0.015"/>`);
         if (!jSpec.coupledTo) {
           const actIdx = actuatorMeta.length;
           const actName = uniqueName(`act_${node.path}`);
@@ -1313,7 +1313,7 @@ export function compileAssemblyToMujoco(
   const sections: string[] = [
     `<mujoco model="${escAttr(assembly.name)}">`,
     `  <compiler angle="radian" autolimits="true"/>`,
-    `  <option timestep="${fmt(timestepS)}" gravity="0 0 -9.81" integrator="implicitfast" iterations="60"/>`,
+    `  <option timestep="${fmt(timestepS)}" gravity="0 0 -9.81" integrator="implicit" iterations="60"/>`,
     `  <visual><global offwidth="1024" offheight="768"/></visual>`,
     `  <worldbody>`,
     `    <light pos="0.3 -0.4 1.2" dir="-0.2 0.3 -1" diffuse="0.9 0.9 0.9"/>`,

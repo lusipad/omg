@@ -2381,6 +2381,22 @@ export function findBestSnapTarget(
       }
     }
 
+    if (blockId === "gimbal_servo") {
+      const yoke = assembly.nodes.find((n) => {
+        const pkg = pkgByKey.get(n.packageKey);
+        const isYoke =
+          n.id.startsWith("gimbal_yoke") ||
+          (pkg?.primitive?.shape === "tube" && classifyMotorAtomRole(n.id, n.label, pkg) === null);
+        return (
+          isYoke &&
+          !occupied.has(`${n.id}::bottom`) &&
+          pkg?.mechanics?.kind === "part" &&
+          pkg.mechanics.outputs.some((o) => o.id === "bottom")
+        );
+      });
+      if (yoke) return makeHit(yoke, "bottom");
+    }
+
     if (blockId === "laval_nozzle") {
       const servo = assembly.nodes.find((n) => {
         const pkg = pkgByKey.get(n.packageKey);
@@ -2458,6 +2474,21 @@ export function findBestSnapTarget(
                     ? ["column_seat", "pos_y", "top", "neg_y", "pos_x", "neg_x"]
                     : ["carriage_top", "top", "arm_mount", "top_front", "pos_y", "neg_y", "pos_x", "neg_x"];
 
+  // If caller explicitly specified preferredParentId, honor that parent first (preferredMounts then fallback)
+  if (preferredParentId && nodeById.has(preferredParentId)) {
+    const explicitNode = nodeById.get(preferredParentId)!;
+    const explicitOutputs = freeOutputsOf(explicitNode);
+    if (explicitOutputs.length > 0) {
+      for (const mountId of preferredMounts) {
+        if (explicitOutputs.some((o) => o.id === mountId)) {
+          return makeHit(explicitNode, mountId);
+        }
+      }
+      return makeHit(explicitNode, explicitOutputs[0]!.id);
+    }
+  }
+
+  // Pass 1: Check preferred semantic mounts across all candidate parents before falling back to arbitrary free mounts
   for (const parentId of candidateIds) {
     const parentNode = nodeById.get(parentId);
     if (!parentNode) continue;
@@ -2469,8 +2500,16 @@ export function findBestSnapTarget(
         return makeHit(parentNode, mountId);
       }
     }
-    const fallbackMount = outputs[0]!.id;
-    return makeHit(parentNode, fallbackMount);
+  }
+
+  // Pass 2: Fallback to first free output on candidate parents
+  for (const parentId of candidateIds) {
+    const parentNode = nodeById.get(parentId);
+    if (!parentNode) continue;
+    const outputs = freeOutputsOf(parentNode);
+    if (outputs.length > 0) {
+      return makeHit(parentNode, outputs[0]!.id);
+    }
   }
 
   return null;

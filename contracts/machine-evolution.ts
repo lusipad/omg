@@ -1618,6 +1618,8 @@ export function snapModuleOntoAssembly(
   };
 }
 
+let customModuleSeq = 0;
+
 /** 将当前装配封装为可随时重复调用的高阶积木模块（类似《图灵完备》自定义子电路） */
 export function encapsulateUserModule(
   ws: TwinWorkspace,
@@ -1630,9 +1632,10 @@ export function encapsulateUserModule(
     if (needed.has(packageKey(p))) modWs = installPackage(modWs, p);
   }
   const cleanName = customName.trim() || assembly.name;
+  customModuleSeq += 1;
   const cleanAsm = parseMechanicalAssembly({
     ...assembly,
-    id: `custom_mod_${Date.now()}`.slice(0, 64),
+    id: `custom_mod_${Date.now()}_${customModuleSeq}`.slice(0, 64),
     name: cleanName,
   });
   modWs = { ...modWs, mechanisms: [cleanAsm] };

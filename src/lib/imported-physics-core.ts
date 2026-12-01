@@ -572,7 +572,28 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
           Math.abs(perturbForceWorldN[1]) > 1e-6 ||
           Math.abs(perturbForceWorldN[2]) > 1e-6),
     );
-    if (!hasCouplings && !hasPerturb) return { coupledPumpThrustN: 0, coupledAeroThrustN: 0 };
+    let freeSpeedMS = 0;
+    let freeVx = 0;
+    let freeVy = 0;
+    let freeVz = 0;
+    let freeAngSpeed = 0;
+    if (rootFreeJointId >= 0) {
+      const vAdr = model.jnt_dofadr[rootFreeJointId] ?? 0;
+      const qvel = data.qvel as Float64Array;
+      freeVx = Number(qvel[vAdr] ?? 0);
+      freeVy = Number(qvel[vAdr + 1] ?? 0);
+      freeVz = Number(qvel[vAdr + 2] ?? 0);
+      freeSpeedMS = Math.hypot(freeVx, freeVy, freeVz);
+      freeAngSpeed = Math.hypot(
+        Number(qvel[vAdr + 3] ?? 0),
+        Number(qvel[vAdr + 4] ?? 0),
+        Number(qvel[vAdr + 5] ?? 0),
+      );
+    }
+    const hasHighSpeedAeroDrag = freeSpeedMS > 10 || freeAngSpeed > 18;
+    if (!hasCouplings && !hasPerturb && !hasHighSpeedAeroDrag) {
+      return { coupledPumpThrustN: 0, coupledAeroThrustN: 0 };
+    }
 
     mj.mj_kinematics(model, data);
     mj.mj_comPos(model, data);
@@ -598,6 +619,29 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
         // Aerodynamic center of pressure sits ~0.10 m above root COM: r × F = (0, 0, 0.10) × (pfx, pfy, pfz)
         xfrc[rOff + 3] += -0.10 * pfy;
         xfrc[rOff + 4] += 0.10 * pfx;
+      }
+      if (hasHighSpeedAeroDrag) {
+        if (freeSpeedMS > 10) {
+          const excess = freeSpeedMS - 10;
+          const dragMag = Math.min(240, 0.14 * excess * excess);
+          const invV = 1 / freeSpeedMS;
+          xfrc[rOff] -= dragMag * freeVx * invV;
+          xfrc[rOff + 1] -= dragMag * freeVy * invV;
+          xfrc[rOff + 2] -= dragMag * freeVz * invV;
+        }
+        if (freeAngSpeed > 18) {
+          const cvel = data.cvel as Float64Array;
+          const wxW = Number(cvel[rOff] ?? 0);
+          const wyW = Number(cvel[rOff + 1] ?? 0);
+          const wzW = Number(cvel[rOff + 2] ?? 0);
+          const wMag = Math.hypot(wxW, wyW, wzW);
+          if (wMag > 1e-4) {
+            const dampTorque = Math.min(8, 0.03 * (freeAngSpeed - 18));
+            xfrc[rOff + 3] -= dampTorque * (wxW / wMag);
+            xfrc[rOff + 4] -= dampTorque * (wyW / wMag);
+            xfrc[rOff + 5] -= dampTorque * (wzW / wMag);
+          }
+        }
       }
     }
 

@@ -145,7 +145,7 @@ export const SANDBOX_MOTOR_ATOM_BLOCKS: readonly SandboxBlockDefinition[] = [
       widthMm: 34,
       depthMm: 34,
       heightMm: 7,
-      boreDiameterMm: 10,
+      boreDiameterMm: 20,
       axis: "z",
       finish: "aluminum",
     },

@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import loadMujoco, { type MainModule, type MjModel } from "@mujoco/mujoco";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
+import { detectAssemblyInterferences } from "../contracts/assembly-analysis";
 import { encapsulateUserModule, snapModuleOntoAssembly } from "../contracts/machine-evolution";
 import { inspectMechanicalAssembly } from "../contracts/mechanical-assembly";
 import {
@@ -316,11 +317,13 @@ describe("从 0 到万物自下而上全链路物理闭环集成测试 (Layer 1 
       expect(mecoSample.energy?.effectiveThrustScale).toBe(0);
       expect(Number(mecoModel.body_mass[tankBodyId])).toBeCloseTo(0.22, 2);
 
-      // MECO 后在高空继续步进 0.4s：即使持续给满油门控制量，推力被严格切断为 0 N，纯重力自由落体 Δvz ≈ -9.81 * 0.4 ≈ -3.92 m/s
+      // MECO 后在高空继续步进 0.4s：即使持续给满油门控制量，推力与质量流量均被严格切断为 0，速度在重力与空气阻力下显著回落
       const vzAtMeco = mecoSample.qvel[2]!;
       const afterCoast = mecoEngine.liveStep!({ steps: 200, controls: fullPumpCtrls, pointId });
       const vzAfterCoast = afterCoast.qvel[2]!;
-      expect(vzAfterCoast - vzAtMeco).toBeLessThan(-3.5);
+      expect(afterCoast.energy?.massFlowRateKgS).toBe(0);
+      expect(afterCoast.energy?.effectiveThrustScale).toBe(0);
+      expect(vzAfterCoast - vzAtMeco).toBeLessThan(-1.2);
 
       // 调用 liveReset 后贮箱刚体质量完整恢复满载湿重，零跨轮次泄漏！
       const resetSnap = mecoEngine.liveReset!({ pointId });
@@ -502,6 +505,94 @@ describe("从 0 到万物自下而上全链路物理闭环集成测试 (Layer 1 
       expect(finalSample.sensorObservation!.altitude_m).toBeLessThan(1.25);
     } finally {
       armedEngine.dispose();
+    }
+  });
+
+  it("(d) 浏览器端到端回归：同步双轴电机封装唯一 ID、0 误报空间干涉、TVC 舵机同轴吸附与 16s 全程耗尽回落零数值异常复位", async () => {
+    // 1. 同一毫秒连续调用 encapsulateUserModule（Z 轴与 Y 轴电机模块）必须生成唯一 ID（杜绝 React duplicate key）
+    const builtMotor = buildCompleteFromZeroMotorAssembly();
+    expect(detectAssemblyInterferences(builtMotor.workspace, builtMotor.assembly)).toEqual([]);
+
+    const encapZ = encapsulateMotorAsDevicePackage(builtMotor.workspace, builtMotor.assembly, {
+      shaftAxis: "z",
+    });
+    const encapY = encapsulateMotorAsDevicePackage(builtMotor.workspace, builtMotor.assembly, {
+      shaftAxis: "y",
+    });
+    const modZ = encapsulateUserModule(
+      encapZ.workspace,
+      encapZ.motorPackage.mechanics!.kind === "assembly"
+        ? encapZ.motorPackage.mechanics.assembly
+        : builtMotor.assembly,
+      "自造高速无刷电机 (Z轴动力源)",
+    );
+    const modY = encapsulateUserModule(
+      encapY.workspace,
+      encapY.motorPackage.mechanics!.kind === "assembly"
+        ? encapY.motorPackage.mechanics.assembly
+        : builtMotor.assembly,
+      "自造无刷轮毂电机 (Y轴轮驱)",
+    );
+    expect(modZ.id).not.toBe(modY.id);
+
+    // 2. 在自由拼装按真实用户点击顺序：推进剂贮箱 -> 头锥 -> 承力环 -> 自造电机 -> 泵叶轮 -> TVC 舵机 -> 纯喷管
+    let { workspace, assembly } = createZeroBlankSandbox();
+    const sTank = placeRootBlockInSandbox(workspace, assembly, "energy_propellant_tank");
+    workspace = sTank.workspace;
+    assembly = setAssemblyBaseMobility(sTank.assembly, "free");
+
+    const noseHit = findBestSnapTarget(workspace, assembly, "nose_cone")!;
+    expect(noseHit.parentMountId).toBe("top");
+    const sNose = snapBlockOntoAssembly(workspace, assembly, "nose_cone", noseHit.parentNodeId, noseHit.parentMountId);
+
+    const yokeHit = findBestSnapTarget(sNose.workspace, sNose.assembly, "gimbal_yoke")!;
+    expect(yokeHit.parentMountId).toBe("bottom");
+    const sYoke = snapBlockOntoAssembly(sNose.workspace, sNose.assembly, "gimbal_yoke", yokeHit.parentNodeId, yokeHit.parentMountId);
+
+    // 点击 TVC 舵机自动吸合到承力环底部 (gimbal_yoke::bottom)，绝不偏斜吸到贮箱侧壁 rim_px！
+    const servoCheckBeforeMotor = findBestSnapTarget(sYoke.workspace, sYoke.assembly, "gimbal_servo")!;
+    expect(servoCheckBeforeMotor.parentNodeId).toBe(sYoke.addedNodeId);
+    expect(servoCheckBeforeMotor.parentMountId).toBe("bottom");
+
+    // 装入自造无刷电机模块与离心泵叶轮后，TVC 舵机依然精准吸合到 gimbal_yoke::bottom，且整箭 0 空间干涉误报！
+    const motorHit = findBestSnapTarget(sYoke.workspace, sYoke.assembly, "bldc_motor")!;
+    expect(motorHit.parentMountId).toBe("pump_bay");
+    const gMotor = snapModuleOntoAssembly(sYoke.workspace, sYoke.assembly, modZ, motorHit.parentNodeId, motorHit.parentMountId);
+
+    const impHit = findBestSnapTarget(gMotor.workspace, gMotor.assembly, "pump_impeller")!;
+    const sImp = snapBlockOntoAssembly(gMotor.workspace, gMotor.assembly, "pump_impeller", impHit.parentNodeId, impHit.parentMountId);
+
+    const servoHit = findBestSnapTarget(sImp.workspace, sImp.assembly, "gimbal_servo")!;
+    expect(servoHit.parentNodeId).toBe(sYoke.addedNodeId);
+    expect(servoHit.parentMountId).toBe("bottom");
+    const sServo = snapBlockOntoAssembly(sImp.workspace, sImp.assembly, "gimbal_servo", servoHit.parentNodeId, servoHit.parentMountId);
+
+    const nozHit = findBestSnapTarget(sServo.workspace, sServo.assembly, "laval_nozzle")!;
+    expect(nozHit.parentNodeId).toBe(sServo.addedNodeId);
+    expect(nozHit.parentMountId).toBe("bottom");
+    const fullRocket = snapBlockOntoAssembly(sServo.workspace, sServo.assembly, "laval_nozzle", nozHit.parentNodeId, nozHit.parentMountId);
+
+    expect(detectAssemblyInterferences(fullRocket.workspace, fullRocket.assembly)).toEqual([]);
+
+    // 3. 运行「⚡ 全程能量/推进剂耗尽试车 (16s)」：升空 -> 耗尽 MECO -> 高空回落触地全程 16s 零数值复位报错！
+    const compiled16s = compileAssemblyToMujoco(fullRocket.workspace, fullRocket.assembly, {
+      arena: "launch_complex",
+    });
+    const endControls = compiled16s.recommendedRun.sequence?.at(-1)?.controls ?? compiled16s.recommendedRun.controls;
+
+    const { engine } = await openWasmEngine(compiled16s);
+    try {
+      const frames = engine.run({
+        durationS: 16,
+        controls: [...endControls],
+        pointId: compiled16s.recommendedRun.pointId,
+      });
+      expect(frames.length).toBeGreaterThan(100);
+      expect(frames.at(-1)!.timeS).toBeCloseTo(16, 1);
+      expect(frames.at(-1)!.energy?.flameout).toBe(true);
+      expect(frames.at(-1)!.energy?.propellantRemainingKg).toBe(0);
+    } finally {
+      engine.dispose();
     }
   });
 });
