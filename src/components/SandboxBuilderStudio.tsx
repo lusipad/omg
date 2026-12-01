@@ -46,6 +46,10 @@ import {
 } from "@contracts/machine-evolution";
 import type { MechanicalAssembly } from "@contracts/mechanical-assembly";
 import { upsertMechanicalAssembly } from "@contracts/mechanical-assembly";
+import {
+  deriveEmergentMotorPhysics,
+  encapsulateMotorAsDevicePackage,
+} from "@contracts/motor-from-zero";
 import { compileAssemblyToMujoco } from "@contracts/mujoco-compiler";
 import {
   deriveAssemblyPhysicsModel,
@@ -241,6 +245,7 @@ export default function SandboxBuilderStudio({
   // Guided lab state
   const [fromZeroLabId, setFromZeroLabId] = useState<FromZeroLabId | "">("");
   const [labEngineModuleId, setLabEngineModuleId] = useState("");
+  const [labMotorModuleSaved, setLabMotorModuleSaved] = useState(false);
 
   // 3D viewport & part editor state
   const [xrayMode, setXrayMode] = useState(false);
@@ -369,10 +374,26 @@ export default function SandboxBuilderStudio({
         ? evaluateFromZeroLab(fromZeroLabId, session.workspace, session.assembly, physicsModel, {
             engineModuleSaved: Boolean(labEngineModuleId),
             engineModuleId: labEngineModuleId || undefined,
+            motorModuleSaved: labMotorModuleSaved,
           })
         : null,
-    [fromZeroLabId, session.workspace, session.assembly, physicsModel, labEngineModuleId],
+    [fromZeroLabId, session.workspace, session.assembly, physicsModel, labEngineModuleId, labMotorModuleSaved],
   );
+
+  const userCustomMotorModules = useMemo(() => {
+    let zMod: CustomModuleRecord | undefined;
+    let yMod: CustomModuleRecord | undefined;
+    for (const cm of customModules) {
+      const m = deriveEmergentMotorPhysics(cm.workspace, cm.assembly);
+      if (!m.operational) continue;
+      if (Math.abs(m.rotorJointAxis?.[1] ?? 0) > 0.5) {
+        if (!yMod) yMod = cm;
+      } else if (!zMod) {
+        zMod = cm;
+      }
+    }
+    return { zMod, yMod };
+  }, [customModules]);
 
   const filteredBlocks = useMemo(
     () =>
@@ -422,6 +443,10 @@ export default function SandboxBuilderStudio({
     }
     if (modData.assembly.nodes.some((n) => modPkgs.get(n.packageKey)?.primitive?.finish === "rubber_grip")) {
       return "hub_motor_y";
+    }
+    const emergentMotor = deriveEmergentMotorPhysics(modData.workspace, modData.assembly);
+    if (emergentMotor.atomCount > 0) {
+      return Math.abs(emergentMotor.rotorJointAxis?.[1] ?? 0) > 0.5 ? "hub_motor_y" : "bldc_motor";
     }
     return "table_plate";
   }
@@ -519,6 +544,7 @@ export default function SandboxBuilderStudio({
     pushSessionUpdate(zero.workspace, zero.assembly);
     setFromZeroLabId(labId);
     setLabEngineModuleId("");
+    setLabMotorModuleSaved(false);
     setActiveTopicId(keepTopicId);
     if (keepTopicId) setLearningStep(3);
     setArmedItem(null);
@@ -538,6 +564,7 @@ export default function SandboxBuilderStudio({
     pushSessionUpdate(loaded.workspace, loaded.assembly);
     setFromZeroLabId("");
     setLabEngineModuleId("");
+    setLabMotorModuleSaved(false);
     setActiveTopicId(null);
     setArmedItem(null);
     setSelectedNodeId("");
@@ -614,7 +641,9 @@ export default function SandboxBuilderStudio({
     setArmedItem(null);
     setActiveTopicId(topicId);
     setLearningStep(4);
-    if (mode === "l3" || (!mode && topicId === "pmsm")) {
+    const builtCustomMotorInLab =
+      topicId === "pmsm" && fromZeroLabId === "lab-motor" && session.assembly.nodes.length > 0;
+    if (mode === "l3" || (!mode && topicId === "pmsm" && !builtCustomMotorInLab)) {
       setL3Domain(topic.l3Domain ?? "pmsm");
       setStage("l3");
       return;
@@ -681,6 +710,41 @@ export default function SandboxBuilderStudio({
     }
   }
 
+  function handleLabEncapsulateMotor() {
+    setError("");
+    try {
+      const encapZ = encapsulateMotorAsDevicePackage(session.workspace, session.assembly, {
+        model: "自造高速无刷电机 (Z轴总成)",
+        shaftAxis: "z",
+      });
+      const encapY = encapsulateMotorAsDevicePackage(session.workspace, session.assembly, {
+        model: "自造无刷轮毂电机 (Y轴总成)",
+        shaftAxis: "y",
+      });
+      const innerZ =
+        encapZ.motorPackage.mechanics?.kind === "assembly"
+          ? encapZ.motorPackage.mechanics.assembly
+          : session.assembly;
+      const innerY =
+        encapY.motorPackage.mechanics?.kind === "assembly"
+          ? encapY.motorPackage.mechanics.assembly
+          : session.assembly;
+      const modZ = encapsulateUserModule(encapZ.workspace, innerZ, "自造高速无刷电机 (Z轴动力源)");
+      const modY = encapsulateUserModule(encapY.workspace, innerY, "自造无刷轮毂电机 (Y轴轮驱)");
+      setCustomModules((prev) => [
+        modZ,
+        modY,
+        ...prev.filter((m) => m.name !== modZ.name && m.name !== modY.name).slice(0, 14),
+      ]);
+      setLabMotorModuleSaved(true);
+      pushSessionUpdate(encapZ.workspace, session.assembly);
+      setArmedItem(null);
+      setSaveFeedback("已封装自造无刷电机模块（含 Z 轴电泵/旋翼版与 Y 轴车轮版）！");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "封装无刷电机模块失败。");
+    }
+  }
+
   function handleAutoCoupleCounterRotor() {
     const motors = session.assembly.nodes.filter((n) => {
       const pkg = session.workspace.packages.find((p) => packageKey(p) === n.packageKey);
@@ -696,8 +760,14 @@ export default function SandboxBuilderStudio({
       quickAttachItem({ kind: "block", id: action.blockId });
     } else if (action.kind === "set_free") {
       mutateAssemblyConfig((asm) => setAssemblyBaseMobility(asm, "free"));
+    } else if (action.kind === "encapsulate_motor") {
+      handleLabEncapsulateMotor();
     } else if (action.kind === "encapsulate_engine") {
-      handleLabEncapsulateEngine();
+      if (fromZeroLabId === "lab-motor") {
+        handleLabEncapsulateMotor();
+      } else {
+        handleLabEncapsulateEngine();
+      }
     } else if (action.kind === "attach_module") {
       const isCustom = customModules.some((c) => c.id === action.moduleId);
       quickAttachItem({ kind: isCustom ? "custom" : "module", id: action.moduleId });
@@ -1655,6 +1725,37 @@ export default function SandboxBuilderStudio({
                         >
                           <Play className="size-3.5" /> 进入物理仿真检验 →
                         </Button>
+                        {fromZeroLabId === "lab-motor" && (
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-emerald-500/25 pt-2 text-[11px]">
+                            <span className="text-emerald-200/85">将自造电机投入整机：</span>
+                            <div className="flex flex-wrap gap-1">
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() => startBlankCanvas("lab-rocket", "rocket")}
+                              >
+                                去搭火箭 →
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() => startBlankCanvas("lab-coaxial", "helicopter")}
+                              >
+                                去搭直升机 →
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-6 px-2 text-[11px]"
+                                onClick={() => startBlankCanvas("lab-rover", "rover")}
+                              >
+                                去搭爬坡车 →
+                              </Button>
+                            </div>
+                          </div>
+                        )}
                       </div>
                     ) : nextStep ? (
                       <div className="mt-2 flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/60 px-2.5 py-2">
@@ -1662,23 +1763,50 @@ export default function SandboxBuilderStudio({
                           <p className="font-semibold text-foreground">下一步：{nextStep.title}</p>
                           <p className="mt-0.5 text-[11px] leading-snug text-muted-foreground">{nextStep.hint}</p>
                         </div>
-                        {nextStep.action ? (
-                          <Button
-                            size="sm"
-                            className="h-8 shrink-0 text-xs"
-                            onClick={() => handleLabStepAction(nextStep.action!)}
-                          >
-                            {nextStep.action.label}
-                          </Button>
-                        ) : nextStep.suggestedBlockId ? (
-                          <Button
-                            size="sm"
-                            className="h-8 shrink-0 text-xs"
-                            onClick={() => quickAttachItem({ kind: "block", id: nextStep.suggestedBlockId! })}
-                          >
-                            +放置
-                          </Button>
-                        ) : null}
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          {(nextStep.id === "e2" || (nextStep.id === "c2" && nextStep.suggestedBlockId === "bldc_motor")) &&
+                            userCustomMotorModules.zMod && (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                className="h-8 text-xs"
+                                onClick={() =>
+                                  quickAttachItem({ kind: "custom", id: userCustomMotorModules.zMod!.id })
+                                }
+                              >
+                                +挂自造无刷电机
+                              </Button>
+                            )}
+                          {nextStep.id === "r3" && userCustomMotorModules.yMod && (
+                            <Button
+                              size="sm"
+                              variant="secondary"
+                              className="h-8 text-xs"
+                              onClick={() => {
+                                quickAttachItem({ kind: "custom", id: userCustomMotorModules.yMod!.id });
+                              }}
+                            >
+                              +挂自造轮毂电机
+                            </Button>
+                          )}
+                          {nextStep.action ? (
+                            <Button
+                              size="sm"
+                              className="h-8 shrink-0 text-xs"
+                              onClick={() => handleLabStepAction(nextStep.action!)}
+                            >
+                              {nextStep.action.label}
+                            </Button>
+                          ) : nextStep.suggestedBlockId ? (
+                            <Button
+                              size="sm"
+                              className="h-8 shrink-0 text-xs"
+                              onClick={() => quickAttachItem({ kind: "block", id: nextStep.suggestedBlockId! })}
+                            >
+                              +放置
+                            </Button>
+                          ) : null}
+                        </div>
                       </div>
                     ) : null}
 

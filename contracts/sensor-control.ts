@@ -1414,10 +1414,24 @@ export function stepControlWiring(
         ? Math.max(-limit, Math.min(limit, slot.integral + error * safeDt))
         : 0;
 
+    const isUnidirectionalThrottle =
+      (loop.sensorMetric === "altitude_m" || loop.sensorMetric === "vertical_speed_ms") &&
+      loop.trimBase !== undefined &&
+      loop.trimBase >= 0;
+    const effectiveRangeFor = (
+      sign: 1 | -1,
+      rawRange: readonly [number, number] | null | undefined,
+    ): readonly [number, number] | null | undefined => {
+      if (!isUnidirectionalThrottle || !rawRange) return rawRange;
+      return sign > 0
+        ? [Math.max(0, rawRange[0]), rawRange[1]]
+        : [rawRange[0], Math.min(0, rawRange[1])];
+    };
+
     // Pre-check saturation on primary target for conditional anti-windup clamping
     const primary = targets[0]!;
     const primaryIdx = primary.actuatorIndex;
-    const primaryRange = actuatorRanges[primaryIdx];
+    const primaryRange = effectiveRangeFor(primary.sign, actuatorRanges[primaryIdx]);
     const primaryBaseline =
       loop.trimBase !== undefined && !trimAssigned.has(primaryIdx)
         ? primary.sign * loop.trimBase
@@ -1448,7 +1462,7 @@ export function stepControlWiring(
     for (let tIdx = 0; tIdx < targets.length; tIdx++) {
       const target = targets[tIdx]!;
       const actIdx = target.actuatorIndex;
-      const range = actuatorRanges[actIdx];
+      const range = effectiveRangeFor(target.sign, actuatorRanges[actIdx]);
 
       const baseline =
         loop.trimBase !== undefined && !trimAssigned.has(actIdx)

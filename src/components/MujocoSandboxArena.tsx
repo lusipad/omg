@@ -15,6 +15,7 @@ import {
   Wind,
   X,
 } from "lucide-react";
+import { createEnergyRuntimeState } from "@contracts/energy-ports";
 import type {
   ClosedLoopStabilizerConfig,
   ImportedModelInfo,
@@ -28,13 +29,21 @@ import {
   inferDefaultArenaAndMobility,
   type ArenaPresetId,
 } from "@contracts/mujoco-compiler";
+import {
+  createEmptyControlWiringConfig,
+  withVirtualBenchSensor,
+  type ControlWiringConfig,
+  type MountedSensorCapabilities,
+} from "@contracts/sensor-control";
 import type { TwinWorkspace } from "@contracts/twin-simulation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { downloadBlob } from "@/lib/download";
 import { loadImportedPhysics, type ImportedPhysics } from "@/lib/imported-physics";
+import { EnergyTelemetryStrip } from "./EnergyTelemetryStrip";
 import PhysicsModelCard from "./PhysicsModelCard";
 import PhysicsScene from "./PhysicsScene";
+import { SensorControlPanel } from "./SensorControlPanel";
 
 export interface MujocoSandboxArenaProps {
   currentWorkspace: TwinWorkspace;
@@ -79,6 +88,7 @@ export default function MujocoSandboxArena({
   const [controlMode, setControlMode] = useState<"batch" | "live">("batch");
   const [stabilizerMode, setStabilizerMode] = useState<ClosedLoopStabilizerConfig["mode"]>("off");
   const [targetAltM, setTargetAltM] = useState(1.1);
+  const [controlWiringByAsm, setControlWiringByAsm] = useState<Record<string, ControlWiringConfig>>({});
   const [showContacts, setShowContacts] = useState(true);
 
   const [status, setStatus] = useState<"loading" | "ready" | "error">("loading");
@@ -97,6 +107,8 @@ export default function MujocoSandboxArena({
   const perturbFramesRef = useRef(0);
   const sliderValuesRef = useRef<number[]>([]);
   const stabilizerRef = useRef<ClosedLoopStabilizerConfig>({ mode: "off" });
+  const controlWiringRef = useRef<ControlWiringConfig>(createEmptyControlWiringConfig());
+  const sensorCapsRef = useRef<MountedSensorCapabilities | undefined>(undefined);
 
   const isEmpty = currentAssembly.nodes.length === 0;
 
@@ -165,6 +177,27 @@ export default function MujocoSandboxArena({
       targetSpeedMS: 0.36,
     };
   }, [stabilizerMode, targetAltM]);
+
+  const controlWiring = useMemo(
+    () => controlWiringByAsm[currentAssembly.id] ?? createEmptyControlWiringConfig(),
+    [controlWiringByAsm, currentAssembly.id],
+  );
+
+  const effectiveSensorCapabilities = useMemo(
+    () =>
+      compilation.ok
+        ? withVirtualBenchSensor(
+            compilation.result.sensorCapabilities,
+            Boolean(controlWiring.virtualBenchSensor),
+          )
+        : undefined,
+    [compilation, controlWiring.virtualBenchSensor],
+  );
+
+  useEffect(() => {
+    controlWiringRef.current = controlWiring;
+    sensorCapsRef.current = effectiveSensorCapabilities;
+  }, [controlWiring, effectiveSensorCapabilities]);
 
   // Keyboard listener for live WASD + Space driving
   useEffect(() => {
@@ -334,6 +367,8 @@ export default function MujocoSandboxArena({
           ...(recRun.referencePointId ? { referencePointId: recRun.referencePointId } : {}),
           ...(perturbForceWorldN ? { perturbForceWorldN } : {}),
           stabilizer: stabilizerRef.current,
+          controlWiring: controlWiringRef.current,
+          ...(sensorCapsRef.current ? { sensorCapabilities: sensorCapsRef.current } : {}),
         });
         if (!active) return;
         setLiveTrail((prev) => (prev.length >= 240 ? [...prev.slice(-239), nextSample] : [...prev, nextSample]));
@@ -444,6 +479,13 @@ export default function MujocoSandboxArena({
       : simState && simState.samples.length > 0
         ? simState.samples[Math.min(frameIdx, simState.samples.length - 1)]!
         : simState?.info.initial;
+
+  const fallbackEnergySnapshot = useMemo(
+    () => (compilation.ok ? createEnergyRuntimeState(compilation.result.energyTopology).lastSnapshot : null),
+    [compilation],
+  );
+
+  const activeEnergySnapshot = activeSample?.energy ?? fallbackEnergySnapshot;
 
   const contactStats = useMemo(() => {
     const list = activeSample?.contacts ?? [];
@@ -617,6 +659,30 @@ export default function MujocoSandboxArena({
               )}
             </div>
           )}
+
+          {/* Layer 3: Mountable Sensor & Closed-Loop PID Wiring Workbench (Progressive Disclosure) */}
+          {compilation.ok && effectiveSensorCapabilities && (
+            <SensorControlPanel
+              capabilities={effectiveSensorCapabilities}
+              actuators={compilation.result.actuatorMeta}
+              config={controlWiring}
+              onChange={(next) => {
+                const wasActive = controlWiring.enabled && controlWiring.loops.length > 0;
+                const nowActive = next.enabled && next.loops.length > 0;
+                setControlWiringByAsm((prev) => ({
+                  ...prev,
+                  [currentAssembly.id]: next,
+                }));
+                if (!wasActive && nowActive && controlMode === "batch" && status === "ready") {
+                  void switchToLiveMode();
+                }
+              }}
+              telemetry={activeSample?.controlTelemetry}
+              observation={activeSample?.sensorObservation ?? null}
+              onBackToBuild={onBackToBuild}
+              defaultExpanded={false}
+            />
+          )}
         </div>
 
         {/* Physical World & Root Mobility */}
@@ -729,23 +795,52 @@ export default function MujocoSandboxArena({
             </div>
 
             {controlMode === "batch" && (
-              <Button
-                size="sm"
-                className="h-8 w-full text-xs"
-                disabled={status === "loading"}
-                onClick={() =>
-                  void runWithSettings({
-                    durationS: compilation.result.recommendedRun.durationS,
-                    controls: sliderValues,
-                    pointId: compilation.result.recommendedRun.pointId,
-                    ...(compilation.result.recommendedRun.referencePointId
-                      ? { referencePointId: compilation.result.recommendedRun.referencePointId }
-                      : {}),
-                  })
-                }
-              >
-                <Play /> 按当前滑块重算轨迹
-              </Button>
+              <div className="space-y-1.5">
+                <Button
+                  size="sm"
+                  className="h-8 w-full text-xs"
+                  disabled={status === "loading"}
+                  onClick={() =>
+                    void runWithSettings({
+                      durationS: compilation.result.recommendedRun.durationS,
+                      controls: sliderValues,
+                      pointId: compilation.result.recommendedRun.pointId,
+                      ...(compilation.result.recommendedRun.referencePointId
+                        ? { referencePointId: compilation.result.recommendedRun.referencePointId }
+                        : {}),
+                      ...(controlWiring.enabled && controlWiring.loops.length > 0
+                        ? { controlWiring, sensorCapabilities: effectiveSensorCapabilities }
+                        : {}),
+                    })
+                  }
+                >
+                  <Play /> 按当前滑块重算轨迹
+                </Button>
+                {(compilation.result.energyTopology.hasPropellantTank ||
+                  compilation.result.energyTopology.powerSourceMode === "onboard_battery") && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-7 w-full text-[11px]"
+                    disabled={status === "loading"}
+                    onClick={() =>
+                      void runWithSettings({
+                        durationS: 16,
+                        controls: sliderValues,
+                        pointId: compilation.result.recommendedRun.pointId,
+                        ...(compilation.result.recommendedRun.referencePointId
+                          ? { referencePointId: compilation.result.recommendedRun.referencePointId }
+                          : {}),
+                        ...(controlWiring.enabled && controlWiring.loops.length > 0
+                          ? { controlWiring, sensorCapabilities: effectiveSensorCapabilities }
+                          : {}),
+                      })
+                    }
+                  >
+                    ⚡ 全程能量/推进剂耗尽试车 (16s)
+                  </Button>
+                )}
+              </div>
             )}
           </div>
         )}
@@ -827,6 +922,14 @@ export default function MujocoSandboxArena({
             )}
           </div>
         </div>
+
+        {compilation.ok && activeEnergySnapshot && (
+          <EnergyTelemetryStrip
+            topology={compilation.result.energyTopology}
+            snapshot={activeEnergySnapshot}
+            defaultExpanded={false}
+          />
+        )}
 
         {status === "error" && errorMsg && (
           <div role="alert" className="rounded-md border border-destructive/50 bg-destructive/10 p-3 text-xs text-destructive">

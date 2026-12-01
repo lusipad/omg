@@ -1,6 +1,14 @@
 import { Vector3 } from "three";
 import { solveArticulatedAssembly } from "./articulated-kinematics";
+import { deriveAssemblyEnergyTopology } from "./energy-ports";
 import type { MechanicalAssembly } from "./mechanical-assembly";
+import {
+  deriveEmergentMotorPhysics,
+  evaluateFromZeroMotorLabSteps,
+  FROM_ZERO_MOTOR_LAB_DEF,
+  resolveAssemblyEmergentMotors,
+  resolveNodeEmergentMotor,
+} from "./motor-from-zero";
 import { estimatePackagePhysicsMassKg } from "./mujoco-compiler";
 import { primitiveBoundingBoxMm } from "./primitive-parts";
 import { packageKey, type DevicePackage } from "./twin-device";
@@ -54,6 +62,7 @@ export type FromZeroLabAction =
   | { readonly kind: "block"; readonly blockId: string; readonly label: string }
   | { readonly kind: "set_free"; readonly label: string }
   | { readonly kind: "encapsulate_engine"; readonly label: string }
+  | { readonly kind: "encapsulate_motor"; readonly label: string }
   | { readonly kind: "attach_module"; readonly moduleId: string; readonly label: string }
   | { readonly kind: "couple_counter_rotor"; readonly label: string };
 
@@ -66,17 +75,18 @@ export interface FromZeroLabStep {
   readonly action?: FromZeroLabAction;
 }
 
-export type FromZeroLabId = "lab-rocket" | "lab-rover" | "lab-coaxial";
+export type FromZeroLabId = "lab-motor" | "lab-rocket" | "lab-rover" | "lab-coaxial";
 
 export interface FromZeroLabDef {
   readonly id: FromZeroLabId;
   readonly title: string;
   readonly goalEquation: string;
   readonly summary: string;
-  readonly recommendedArena: "flat_ramp" | "launch_complex";
+  readonly recommendedArena: "flat_ramp" | "launch_complex" | "lab_floor";
 }
 
 export const FROM_ZERO_LABS: readonly FromZeroLabDef[] = [
+  FROM_ZERO_MOTOR_LAB_DEF,
   {
     id: "lab-rocket",
     title: "实验 1：从电机开始搭火箭（发动机总成 → 整箭）",
@@ -163,10 +173,31 @@ export function deriveAssemblyPhysicsModel(
     childrenById.set(n.parent.node, list);
   }
   const solvedByPath = new Map(solved.nodes.map((n) => [n.path, n]));
+  const emergentMotors = resolveAssemblyEmergentMotors(ws, assembly);
+  const overallEmergentMotor = deriveEmergentMotorPhysics(ws, assembly);
+  const energyTopology = deriveAssemblyEnergyTopology(ws, assembly);
+
+  const emergentByNodeId = new Map<string, NonNullable<ReturnType<typeof resolveNodeEmergentMotor>>>();
+  for (const n of assembly.nodes) {
+    const resolved = resolveNodeEmergentMotor(ws, pkgByKey.get(n.packageKey), n.id, n.label, assembly);
+    if (resolved) emergentByNodeId.set(n.id, resolved);
+  }
+  const brokenEmergentMotor = emergentMotors.find((m) => !m.operational);
 
   const isHingeRaw = (n: MechanicalAssembly["nodes"][number]): boolean => {
     const pkg = pkgByKey.get(n.packageKey);
     return pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "hinge";
+  };
+
+  const isActiveRotaryDriver = (n: MechanicalAssembly["nodes"][number]): boolean => {
+    const pkg = pkgByKey.get(n.packageKey);
+    const em = emergentByNodeId.get(n.id);
+    if (em) {
+      if (pkg?.mechanics?.kind === "assembly") return em.operational;
+      if (isHingeRaw(n)) return em.operational;
+      return false;
+    }
+    return isHingeRaw(n);
   };
 
   const hasImpellerUnder = (rootId: string): boolean => {
@@ -182,7 +213,7 @@ export function deriveAssemblyPhysicsModel(
   const findPumpDriverNode = (nozzle: MechanicalAssembly["nodes"][number]): MechanicalAssembly["nodes"][number] | null => {
     if (nozzle.thruster?.sourceNodePath) {
       const explicit = rawById.get(nozzle.thruster.sourceNodePath);
-      if (explicit && isHingeRaw(explicit) && hasImpellerUnder(explicit.id)) return explicit;
+      if (explicit && isActiveRotaryDriver(explicit) && hasImpellerUnder(explicit.id)) return explicit;
       return null;
     }
     const anc = new Set<string>();
@@ -191,7 +222,7 @@ export function deriveAssemblyPhysicsModel(
       anc.add(cur);
       cur = rawById.get(cur)?.parent?.node ?? null;
     }
-    const candidates = assembly.nodes.filter((n) => isHingeRaw(n) && hasImpellerUnder(n.id));
+    const candidates = assembly.nodes.filter((n) => isActiveRotaryDriver(n) && hasImpellerUnder(n.id));
     if (candidates.length === 0) return null;
     let best: MechanicalAssembly["nodes"][number] | null = null;
     let bestDepth = -1;
@@ -217,7 +248,7 @@ export function deriveAssemblyPhysicsModel(
     let cur: string | null = nodeId;
     while (cur) {
       const r = rawById.get(cur);
-      if (r && isHingeRaw(r)) return r;
+      if (r && isActiveRotaryDriver(r)) return r;
       cur = r?.parent?.node ?? null;
     }
     return null;
@@ -404,9 +435,13 @@ export function deriveAssemblyPhysicsModel(
       hasCenteredCom;
 
     const explanation = missingPump
-      ? "检测到纯拉瓦尔喷管未耦合「高速无刷电机 → 离心涡轮泵叶轮」供流，质量流量 ṁ = 0 ⇒ MuJoCo 实际推力为 0 N。"
+      ? brokenEmergentMotor
+        ? `自造电机电磁检验未通过（${brokenEmergentMotor.analysis.reason}），离心泵转速 ω_pump = 0 ⇒ 喷管实际推力为 0 N。`
+        : "检测到纯拉瓦尔喷管未耦合「高速无刷电机 → 离心涡轮泵叶轮」供流，质量流量 ṁ = 0 ⇒ MuJoCo 实际推力为 0 N。"
       : missingRotorMotor
-        ? "纯无源气动桨叶未挂载在高速电机转轴上，角速度 ω = 0 ⇒ 升力为 0 N。"
+        ? brokenEmergentMotor
+          ? `自造电机电磁检验未通过（${brokenEmergentMotor.analysis.reason}），桨叶角速度 ω = 0 ⇒ 升力为 0 N。`
+          : "纯无源气动桨叶未挂载在高速电机转轴上，角速度 ω = 0 ⇒ 升力为 0 N。"
         : singleUncompensatedRotor
           ? "仅装单组旋翼电机而未设反转抵消（coupledTo ratio = -1），旋翼气动反扭 τ_drag 会使机身偏航高速自旋！"
           : !hasHealthyTw
@@ -468,10 +503,34 @@ export function deriveAssemblyPhysicsModel(
         { label: "橡胶静摩擦极限 (μ=1.35)", value: `${maxTractionN.toFixed(2)} N (α_max=${maxSlopeDeg.toFixed(0)}°)` },
       ],
       explanation: !hasMotors
-        ? "检测到轮胎直接固接在车架上（未通过「轮毂驱动电机」驱动），电机力矩为 0，在 10° 坡道只会溜车滑下。"
+        ? brokenEmergentMotor
+          ? `自造轮毂电机电磁检验未通过（${brokenEmergentMotor.analysis.reason}），输出力矩为 0 N·m，在 10° 坡道只会溜车滑下。`
+          : "检测到轮胎直接固接在车架上（未通过「轮毂驱动电机」驱动），电机力矩为 0，在 10° 坡道只会溜车滑下。"
         : unpoweredWheelCount > 0
-          ? `尚有 ${unpoweredWheelCount} 只轮胎未安装到轮毂驱动电机上，仅受电驱轮提供牵引。`
+          ? `尚有 ${unpoweredWheelCount} 只轮胎未安装到有效驱动电机上，仅受电驱轮提供牵引。`
           : "每只轮胎经轮毂电机转轴输出转速与扭矩，通过 MuJoCo 接触静摩擦力产生沿地面推进力，无滑移爬上 10° 斜坡。",
+    });
+  }
+
+  // Emergent From-Zero Brushless Motor Electromagnetic Section
+  if (overallEmergentMotor.atomCount > 0) {
+    const rep = brokenEmergentMotor?.analysis ?? emergentMotors[0]?.analysis ?? overallEmergentMotor;
+    const allMotorsOperational = emergentMotors.length > 0 ? emergentMotors.every((m) => m.operational) : rep.operational;
+    sections.push({
+      id: "electromagnetic-motor",
+      title: "自造无刷电机洛伦兹电磁与换相方程",
+      status: allMotorsOperational && rep.warnings.length === 0 ? "pass" : "warn",
+      equation: "F = B_g·I·L ⇒ τ = K_t I ,   E_bemf = K_e ω ,   θ_elec = p·θ_mech + 90°",
+      metrics: [
+        { label: "转矩常数 K_t", value: `${rep.ktNmPerA.toFixed(4)} N·m/A` },
+        { label: "等效相绕组电阻", value: `${rep.phaseResistanceOhm.toFixed(3)} Ω` },
+        { label: "额定转速 / 转矩", value: `${rep.ratedOmegaRadS.toFixed(1)} rad/s · ${rep.ratedTorqueNm.toFixed(3)} N·m` },
+        { label: "额定功率 / 效率", value: `${rep.ratedPowerW.toFixed(0)} W · η=${(rep.efficiency * 100).toFixed(0)}%` },
+      ],
+      explanation:
+        rep.warnings.length > 0 && rep.operational
+          ? `${rep.reason}（注意：${rep.warnings.join("；")}）`
+          : rep.reason,
     });
   }
 
@@ -533,6 +592,40 @@ export function deriveAssemblyPhysicsModel(
           : "F_axial = 2π η τ / p ,   J_total = J_m + m·(p / 2π)²",
       metrics: lines,
       explanation: "每个可动关节在树形坐标链上施加局部旋量变换 exp(ξ·q)，并由 MuJoCo 伺服位置或速度执行器驱动至设定目标。",
+    });
+  }
+
+  if (
+    energyTopology.powerSourceMode === "onboard_battery" ||
+    energyTopology.hasPropellantTank ||
+    energyTopology.explicitHeatsinkCount > 0
+  ) {
+    const energyMetrics: PhysicsMetricItem[] = [
+      {
+        label: "母线供电拓扑",
+        value:
+          energyTopology.powerSourceMode === "onboard_battery"
+            ? `机载锂电 ${energyTopology.nominalBusVoltageV}V · ${energyTopology.nominalEnergyWh}Wh`
+            : `24V 外接台架稳压源`,
+      },
+      {
+        label: "绕组对流热阻 R_th",
+        value: `${energyTopology.thermalResistanceKPerW.toFixed(2)} K/W${energyTopology.heatsinkCount > 0 ? ` (${energyTopology.heatsinkCount}散热片)` : ""}`,
+      },
+    ];
+    if (energyTopology.hasPropellantTank) {
+      energyMetrics.push({
+        label: "推进剂可消耗储量",
+        value: `${energyTopology.initialPropellantMassKg.toFixed(2)} kg (干重 ${energyTopology.totalTankDryMassKg.toFixed(2)} kg)`,
+      });
+    }
+    sections.push({
+      id: "energy-budget",
+      title: "机载能量母线、推进剂消耗与热耗散",
+      status: "info",
+      equation: "V_bus = V_oc(SoC) - I·R_int ,   ṁ = F / v_eff ⇒ MECO ,   C_th Ṫ = I²R - ΔT / R_th",
+      metrics: energyMetrics,
+      explanation: energyTopology.powerPromptText,
     });
   }
 
@@ -634,7 +727,11 @@ export function evaluateFromZeroLab(
   ws: TwinWorkspace,
   assembly: MechanicalAssembly,
   model: AssemblyPhysicsModel,
-  options?: { readonly engineModuleSaved?: boolean; readonly engineModuleId?: string },
+  options?: {
+    readonly engineModuleSaved?: boolean;
+    readonly engineModuleId?: string;
+    readonly motorModuleSaved?: boolean;
+  },
 ): {
   readonly def: FromZeroLabDef;
   readonly steps: readonly FromZeroLabStep[];
@@ -642,6 +739,17 @@ export function evaluateFromZeroLab(
   readonly phaseLabel?: string;
 } {
   const def = FROM_ZERO_LABS.find((l) => l.id === labId) ?? FROM_ZERO_LABS[0]!;
+  if (labId === "lab-motor") {
+    const steps = evaluateFromZeroMotorLabSteps(ws, assembly, {
+      motorModuleSaved: options?.motorModuleSaved,
+    });
+    return {
+      def,
+      steps,
+      readyForSim: steps.every((s) => s.done),
+    };
+  }
+
   const pkgByKey = new Map(ws.packages.map((p) => [packageKey(p), p]));
   const rawById = new Map(assembly.nodes.map((n) => [n.id, n]));
   const childrenById = new Map<string, MechanicalAssembly["nodes"][number][]>();
@@ -652,16 +760,32 @@ export function evaluateFromZeroLab(
     childrenById.set(n.parent.node, list);
   }
 
-  const isHingeNode = (n: MechanicalAssembly["nodes"][number]) => {
+  const emergentByNodeId = new Map<string, NonNullable<ReturnType<typeof resolveNodeEmergentMotor>>>();
+  for (const n of assembly.nodes) {
+    const resolved = resolveNodeEmergentMotor(ws, pkgByKey.get(n.packageKey), n.id, n.label, assembly);
+    if (resolved) emergentByNodeId.set(n.id, resolved);
+  }
+
+  const isActiveRotaryNode = (n: MechanicalAssembly["nodes"][number], axisIndex?: 0 | 1 | 2) => {
     const pkg = pkgByKey.get(n.packageKey);
-    return pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "hinge";
+    const em = emergentByNodeId.get(n.id);
+    if (em) {
+      const isDriverRepresentative =
+        pkg?.mechanics?.kind === "assembly" ||
+        (pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "hinge");
+      if (!isDriverRepresentative || !em.operational) return false;
+      return axisIndex === undefined ? true : Math.abs(em.jointAxis[axisIndex]) > 0.5;
+    }
+    if (pkg?.mechanics?.kind !== "part" || pkg.mechanics.joint.type !== "hinge") return false;
+    if (axisIndex !== undefined && Math.abs(pkg.mechanics.joint.axis[axisIndex]) <= 0.5) return false;
+    return true;
   };
 
   const hasAncestorHinge = (nodeId: string): boolean => {
     let cur: string | null = nodeId;
     while (cur) {
       const n = rawById.get(cur);
-      if (n && isHingeNode(n)) return true;
+      if (n && isActiveRotaryNode(n)) return true;
       cur = n?.parent?.node ?? null;
     }
     return false;
@@ -678,9 +802,11 @@ export function evaluateFromZeroLab(
   };
 
   const hubMotorNodes = assembly.nodes.filter((n) => {
+    if (!isActiveRotaryNode(n, 1)) return false;
+    if (emergentByNodeId.get(n.id)?.operational) return true;
     const pkg = pkgByKey.get(n.packageKey);
     const j = pkg?.mechanics?.kind === "part" ? pkg.mechanics.joint : undefined;
-    return j?.type === "hinge" && Math.abs(j.axis[1]) > 0.5 && (n.jointMode === "velocity" || Math.abs(j.range[1] - j.range[0]) >= 3600);
+    return j?.type === "hinge" && (n.jointMode === "velocity" || Math.abs(j.range[1] - j.range[0]) >= 3600);
   });
   const motorizedWheels = assembly.nodes.filter((n) => {
     const pkg = pkgByKey.get(n.packageKey);
@@ -688,9 +814,11 @@ export function evaluateFromZeroLab(
   });
 
   const bldcMotors = assembly.nodes.filter((n) => {
+    if (!isActiveRotaryNode(n, 2)) return false;
+    if (emergentByNodeId.get(n.id)?.operational) return true;
     const pkg = pkgByKey.get(n.packageKey);
     const j = pkg?.mechanics?.kind === "part" ? pkg.mechanics.joint : undefined;
-    return j?.type === "hinge" && Math.abs(j.axis[2]) > 0.5 && (n.jointMode === "velocity" || Math.abs(j.range[1] - j.range[0]) >= 3600);
+    return j?.type === "hinge" && (n.jointMode === "velocity" || Math.abs(j.range[1] - j.range[0]) >= 3600);
   });
   const pumpMotors = bldcMotors.filter((m) => hasImpellerOnMotor(m.id));
   const rotorBladesWithMotor = assembly.nodes.filter(

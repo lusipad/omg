@@ -1,5 +1,10 @@
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { frameToMatrixMm } from "./articulated-kinematics";
+import {
+  deriveAssemblyEnergyTopology,
+  encodeEnergyTopologyNumerics,
+  type AssemblyEnergyTopology,
+} from "./energy-ports";
 import type { ModelBundle } from "./import-catalog";
 import type { ImportedRunSettings } from "./imported-physics";
 import {
@@ -10,12 +15,20 @@ import {
   type MechanicalPart,
 } from "./mechanical-assembly";
 import {
+  resolveAssemblyEmergentMotors,
+  type ResolvedNodeEmergentMotor,
+} from "./motor-from-zero";
+import {
   EXTRUSION_SERIES_SECTION_MM,
   primitiveBoundingBoxMm,
   type AxisDir,
   type PrimitiveFinish,
   type PrimitivePartSpec,
 } from "./primitive-parts";
+import {
+  detectMountedSensors,
+  type MountedSensorCapabilities,
+} from "./sensor-control";
 import { packageKey, type DevicePackage } from "./twin-device";
 import type { TwinWorkspace } from "./twin-simulation";
 
@@ -98,6 +111,8 @@ export interface CompiledMujocoResult {
   };
   readonly actuatorMeta: readonly CompiledMujocoActuatorMeta[];
   readonly motorCouplings: readonly CompiledMotorCouplingMeta[];
+  readonly energyTopology: AssemblyEnergyTopology;
+  readonly sensorCapabilities: MountedSensorCapabilities;
   readonly recommendedRun: ImportedRunSettings;
   readonly payloadSiteId?: string;
 }
@@ -927,6 +942,13 @@ export function compileAssemblyToMujoco(
   const equalityLines: string[] = [];
   const tendonLines: string[] = [];
 
+  const emergentMotors = resolveAssemblyEmergentMotors(ws, assembly);
+  const emergentByRotorPath = new Map<string, ResolvedNodeEmergentMotor>();
+  for (const em of emergentMotors) {
+    if (em.rotorNodePath) emergentByRotorPath.set(em.rotorNodePath, em);
+  }
+  const brokenNoRotorMotor = emergentMotors.find((em) => !em.operational && !em.rotorNodePath);
+
   const isImpellerNode = (candidate: FlatCompiledNode): boolean => {
     const idL = candidate.id.toLowerCase();
     const labelL = `${candidate.label} ${candidate.pkg?.model ?? ""}`.toLowerCase();
@@ -1053,12 +1075,20 @@ export function compileAssemblyToMujoco(
           });
         }
       } else if (jSpec.mode === "velocity") {
-        lines.push(`${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" damping="0.06" armature="0.004"/>`);
-        if (!jSpec.coupledTo) {
+        const emergent = emergentByRotorPath.get(node.path);
+        const damping = emergent ? emergent.mujocoActuator.damping : 0.06;
+        const armature = emergent ? emergent.mujocoActuator.armature : 0.004;
+        lines.push(
+          `${indent}  <joint name="${escAttr(jSpec.mjName)}" type="hinge" axis="${axStr}" damping="${fmt(damping)}" armature="${fmt(armature)}"/>`,
+        );
+        if (!jSpec.coupledTo && (!emergent || emergent.operational)) {
           const actIdx = actuatorMeta.length;
           const actName = uniqueName(`vel_${node.path}`);
+          const [cLo, cHi] = emergent ? emergent.mujocoActuator.ctrlRangeRadS : [-24, 24];
+          const [fLo, fHi] = emergent ? emergent.mujocoActuator.forceRangeNm : [-16, 16];
+          const kv = emergent ? emergent.mujocoActuator.kv : 2.6;
           actuatorLines.push(
-            `    <velocity name="${escAttr(actName)}" joint="${escAttr(jSpec.mjName)}" kv="2.6" ctrlrange="-24 24" forcerange="-16 16"/>`,
+            `    <velocity name="${escAttr(actName)}" joint="${escAttr(jSpec.mjName)}" kv="${fmt(kv)}" ctrlrange="${fmt(cLo)} ${fmt(cHi)}" forcerange="${fmt(fLo)} ${fmt(fHi)}"/>`,
           );
           actuatorMeta.push({
             index: actIdx,
@@ -1067,7 +1097,7 @@ export function compileAssemblyToMujoco(
             label: node.label,
             mode: "velocity",
             unit: "rad/s",
-            range: [-24, 24],
+            range: [cLo, cHi],
           });
         }
       } else if (jSpec.mode === "passive") {
@@ -1167,10 +1197,13 @@ export function compileAssemblyToMujoco(
           range: [0, node.thruster.maxForceN],
         });
       } else if (coupleMode === "pump_speed") {
-        const ratedOmega = node.thruster.ratedOmegaRadS ?? 16;
         const driverNode = resolvePumpDriver(node);
         const driverJSpec = driverNode ? jointSpecByPath.get(driverNode.path) : undefined;
-        if (driverNode && driverJSpec) {
+        const driverEmergent = driverNode ? emergentByRotorPath.get(driverNode.path) : undefined;
+        const ratedOmega = driverEmergent
+          ? driverEmergent.ratedOmegaRadS
+          : (node.thruster.ratedOmegaRadS ?? 16);
+        if (driverNode && driverJSpec && (!driverEmergent || driverEmergent.operational)) {
           lines.push(`${indent}  <site name="${escAttr(thrSiteName)}" pos="0 0 0" quat="${fmtQuatWxyz(thrQuat)}"/>`);
           const couplingName = `gy_mc__${thrSiteName}__${bodyName}__${driverJSpec.mjName}`;
           customNumericLines.push(
@@ -1191,20 +1224,28 @@ export function compileAssemblyToMujoco(
             kind: "pump_speed",
             effectorPath: node.path,
             effectorLabel: node.label,
-            motorPath: null,
-            motorLabel: null,
+            motorPath: driverNode?.path ?? null,
+            motorLabel: driverNode?.label ?? null,
             maxForceN: node.thruster.maxForceN,
-            ratedOmegaRadS: ratedOmega,
+            ratedOmegaRadS: driverEmergent ? 0 : ratedOmega,
             active: false,
-            reason: "纯拉瓦尔喷管缺少电驱涡轮泵（高速无刷电机→离心泵叶轮）供流，质量流量 ṁ=0，推力为 0 N",
+            reason:
+              driverEmergent && !driverEmergent.operational
+                ? driverEmergent.analysis.reason
+                : brokenNoRotorMotor
+                  ? brokenNoRotorMotor.analysis.reason
+                  : "纯拉瓦尔喷管缺少电驱涡轮泵（高速无刷电机→离心泵叶轮）供流，质量流量 ṁ=0，推力为 0 N",
           });
         }
       } else {
         // rotor_aero
-        const ratedOmega = node.thruster.ratedOmegaRadS ?? 15;
         const driverNode = resolveAncestorMotor(node);
         const driverJSpec = driverNode ? jointSpecByPath.get(driverNode.path) : undefined;
-        if (driverNode && driverJSpec) {
+        const driverEmergent = driverNode ? emergentByRotorPath.get(driverNode.path) : undefined;
+        const ratedOmega = driverEmergent
+          ? driverEmergent.ratedOmegaRadS
+          : (node.thruster.ratedOmegaRadS ?? 15);
+        if (driverNode && driverJSpec && (!driverEmergent || driverEmergent.operational)) {
           lines.push(`${indent}  <site name="${escAttr(thrSiteName)}" pos="0 0 0" quat="${fmtQuatWxyz(thrQuat)}"/>`);
           const couplingName = `gy_mc__${thrSiteName}__${bodyName}__${driverJSpec.mjName}`;
           customNumericLines.push(
@@ -1225,12 +1266,17 @@ export function compileAssemblyToMujoco(
             kind: "rotor_aero",
             effectorPath: node.path,
             effectorLabel: node.label,
-            motorPath: null,
-            motorLabel: null,
+            motorPath: driverNode?.path ?? null,
+            motorLabel: driverNode?.label ?? null,
             maxForceN: node.thruster.maxForceN,
-            ratedOmegaRadS: ratedOmega,
+            ratedOmegaRadS: driverEmergent ? 0 : ratedOmega,
             active: false,
-            reason: "纯桨叶未挂载在旋转电机轴上（ω=0，升力为 0 N）",
+            reason:
+              driverEmergent && !driverEmergent.operational
+                ? driverEmergent.analysis.reason
+                : brokenNoRotorMotor
+                  ? brokenNoRotorMotor.analysis.reason
+                  : "纯桨叶未挂载在旋转电机轴上（ω=0，升力为 0 N）",
           });
         }
       }
@@ -1276,6 +1322,25 @@ export function compileAssemblyToMujoco(
     `  </worldbody>`,
   ];
 
+  const rawEnergyTopology = deriveAssemblyEnergyTopology(ws, assembly);
+  const energyTopology: AssemblyEnergyTopology = {
+    ...rawEnergyTopology,
+    tankNodes: rawEnergyTopology.tankNodes.map((t) => ({
+      ...t,
+      sanitizedBodyName: bodyNameByPath.get(t.nodePath) ?? t.sanitizedBodyName,
+    })),
+  };
+  for (const rec of encodeEnergyTopologyNumerics(energyTopology)) {
+    customNumericLines.push(
+      `    <numeric name="${escAttr(rec.name)}" data="${rec.data.map(fmt).join(" ")}"/>`,
+    );
+  }
+
+  const sensorCapabilities = detectMountedSensors(ws, assembly);
+  customNumericLines.push(
+    `    <numeric name="gy_sc_caps" data="${sensorCapabilities.hasImu ? 1 : 0} ${sensorCapabilities.hasAltimeter ? 1 : 0} ${sensorCapabilities.hasEncoder ? 1 : 0}"/>`,
+  );
+
   if (tendonLines.length > 0) {
     sections.push(`  <tendon>\n${tendonLines.join("\n")}\n  </tendon>`);
   }
@@ -1313,6 +1378,7 @@ export function compileAssemblyToMujoco(
     totalMassKg,
     actuatorMeta,
     motorCouplings,
+    emergentByRotorPath,
     tcpSiteId,
     payloadSiteId,
   });
@@ -1332,6 +1398,8 @@ export function compileAssemblyToMujoco(
     },
     actuatorMeta,
     motorCouplings,
+    energyTopology,
+    sensorCapabilities,
     recommendedRun,
     payloadSiteId,
   };
@@ -1344,10 +1412,11 @@ function buildRecommendedRunSettings(args: {
   totalMassKg: number;
   actuatorMeta: readonly CompiledMujocoActuatorMeta[];
   motorCouplings: readonly CompiledMotorCouplingMeta[];
+  emergentByRotorPath: ReadonlyMap<string, ResolvedNodeEmergentMotor>;
   tcpSiteId: string;
   payloadSiteId?: string;
 }): ImportedRunSettings {
-  const { assembly, arena, baseMobility, totalMassKg, actuatorMeta, motorCouplings, tcpSiteId, payloadSiteId } = args;
+  const { assembly, arena, baseMobility, totalMassKg, actuatorMeta, motorCouplings, emergentByRotorPath, tcpSiteId, payloadSiteId } = args;
   const zeros = actuatorMeta.map(() => 0);
   const weightN = Math.max(0.5, totalMassKg * 9.81);
   const clampAct = (a: CompiledMujocoActuatorMeta, val: number) =>
@@ -1362,15 +1431,21 @@ function buildRecommendedRunSettings(args: {
   }
 
   // Case 0M-Rocket: Electric-pump motor-driven TVC rocket (vel_motor -> impeller -> thrust + servo gimbal)
-  const activePumpPaths = new Set(
-    motorCouplings.filter((c) => c.active && c.kind === "pump_speed" && c.motorPath).map((c) => c.motorPath!),
+  const activePumpCouplingByMotor = new Map(
+    motorCouplings
+      .filter((c) => c.active && c.kind === "pump_speed" && c.motorPath)
+      .map((c) => [c.motorPath!, c] as const),
   );
-  if (activePumpPaths.size > 0) {
-    const isPumpAct = (a: CompiledMujocoActuatorMeta) => a.mode === "velocity" && activePumpPaths.has(a.nodePath);
-    const s1 = actuatorMeta.map((a) => (isPumpAct(a) ? clampAct(a, 20) : 0));
-    const s2 = actuatorMeta.map((a) => (isPumpAct(a) ? clampAct(a, 19.5) : a.mode === "actuated" ? clampAct(a, 0.035) : 0));
-    const s3 = actuatorMeta.map((a) => (isPumpAct(a) ? clampAct(a, 19.0) : a.mode === "actuated" ? clampAct(a, -0.035) : 0));
-    const s4 = actuatorMeta.map((a) => (isPumpAct(a) ? clampAct(a, 18.5) : 0));
+  if (activePumpCouplingByMotor.size > 0) {
+    const pumpTargetFor = (a: CompiledMujocoActuatorMeta, nominalPrebuilt: number, ratioOfRated: number) => {
+      const em = emergentByRotorPath.get(a.nodePath);
+      return em ? clampAct(a, em.ratedOmegaRadS * ratioOfRated) : clampAct(a, nominalPrebuilt);
+    };
+    const isPumpAct = (a: CompiledMujocoActuatorMeta) => a.mode === "velocity" && activePumpCouplingByMotor.has(a.nodePath);
+    const s1 = actuatorMeta.map((a) => (isPumpAct(a) ? pumpTargetFor(a, 20, 1.15) : 0));
+    const s2 = actuatorMeta.map((a) => (isPumpAct(a) ? pumpTargetFor(a, 19.5, 1.12) : a.mode === "actuated" ? clampAct(a, 0.035) : 0));
+    const s3 = actuatorMeta.map((a) => (isPumpAct(a) ? pumpTargetFor(a, 19.0, 1.09) : a.mode === "actuated" ? clampAct(a, -0.035) : 0));
+    const s4 = actuatorMeta.map((a) => (isPumpAct(a) ? pumpTargetFor(a, 18.5, 1.06) : 0));
     return {
       durationS: 2.05,
       controls: zeros,
@@ -1389,9 +1464,13 @@ function buildRecommendedRunSettings(args: {
     motorCouplings.filter((c) => c.active && c.kind === "rotor_aero" && c.motorPath).map((c) => c.motorPath!),
   );
   if (activeRotorPaths.size > 0) {
-    const r1 = actuatorMeta.map((a) => (a.mode === "velocity" ? clampAct(a, 17) : 0));
-    const r2 = actuatorMeta.map((a) => (a.mode === "velocity" ? clampAct(a, 19.5) : a.mode === "actuated" ? clampAct(a, 0.025) : 0));
-    const r3 = actuatorMeta.map((a) => (a.mode === "velocity" ? clampAct(a, 19.0) : a.mode === "actuated" ? clampAct(a, -0.02) : 0));
+    const rotorTargetFor = (a: CompiledMujocoActuatorMeta, nominalPrebuilt: number, ratioOfRated: number) => {
+      const em = emergentByRotorPath.get(a.nodePath);
+      return em ? clampAct(a, em.ratedOmegaRadS * ratioOfRated) : clampAct(a, nominalPrebuilt);
+    };
+    const r1 = actuatorMeta.map((a) => (a.mode === "velocity" ? rotorTargetFor(a, 17, 1.08) : 0));
+    const r2 = actuatorMeta.map((a) => (a.mode === "velocity" ? rotorTargetFor(a, 19.5, 1.18) : a.mode === "actuated" ? clampAct(a, 0.025) : 0));
+    const r3 = actuatorMeta.map((a) => (a.mode === "velocity" ? rotorTargetFor(a, 19.0, 1.15) : a.mode === "actuated" ? clampAct(a, -0.02) : 0));
     return {
       durationS: 2.1,
       controls: zeros,
@@ -1495,14 +1574,14 @@ function buildRecommendedRunSettings(args: {
   // Case 2: Wheeled mobile rover / free base -> ramp up wheel speed cleanly
   if (baseMobility === "free" && actuatorMeta.every((a) => a.mode === "velocity")) {
     const driveSpeed = 10.5;
-    const driveCtrls = actuatorMeta.map(() => driveSpeed);
+    const driveCtrls = actuatorMeta.map((a) => clampAct(a, driveSpeed));
     return {
       durationS: 2.4,
       controls: driveCtrls,
       pointId: tcpSiteId,
       ...(payloadSiteId ? { referencePointId: payloadSiteId } : {}),
       sequence: [
-        { timeS: 0.12, controls: actuatorMeta.map(() => 6.0), label: "四轮平稳落地起步" },
+        { timeS: 0.12, controls: actuatorMeta.map((a) => clampAct(a, 6.0)), label: "四轮平稳落地起步" },
         { timeS: 1.8, controls: driveCtrls, label: arena === "flat_ramp" ? "全轮扭矩爬坡" : "全速越野推进" },
       ],
     };
@@ -1533,7 +1612,7 @@ function buildRecommendedRunSettings(args: {
   // Case 3: Closed-chain linkage or rotating crank
   const hasVelocityCrank = actuatorMeta.some((a) => a.mode === "velocity");
   if (hasVelocityCrank) {
-    const startCtrls = actuatorMeta.map((a) => (a.mode === "velocity" ? 4.8 : 0));
+    const startCtrls = actuatorMeta.map((a) => (a.mode === "velocity" ? clampAct(a, 4.8) : 0));
     return {
       durationS: 2.2,
       controls: startCtrls,

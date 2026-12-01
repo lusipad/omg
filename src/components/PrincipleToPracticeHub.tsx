@@ -964,15 +964,25 @@ export default function PrincipleToPracticeHub({
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-8 px-2.5 text-xs"
+                      className="h-8 px-2 text-xs"
                       onClick={() => onEnterDissect(topic.id)}
                     >
                       <Eye className="size-3.5" /> 拆机
                     </Button>
+                    {topic.labId && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-8 px-2 text-xs"
+                        onClick={() => onEnterGuidedBuild(topic.id)}
+                      >
+                        <Blocks className="size-3.5" /> 从0搭
+                      </Button>
+                    )}
                     <Button
                       size="sm"
                       variant="outline"
-                      className="h-8 px-2.5 text-xs"
+                      className="h-8 px-2 text-xs"
                       onClick={() => onEnterVerify(topic.id)}
                     >
                       <Play className="size-3.5" /> 试车

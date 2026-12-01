@@ -1,4 +1,11 @@
+import type { EnergyStepSnapshot } from "./energy-ports";
 import type { ModelBundle } from "./import-catalog";
+import type {
+  ControlWiringConfig,
+  LoopLiveTelemetry,
+  MountedSensorCapabilities,
+  SensorObservation,
+} from "./sensor-control";
 
 export const IMPORTED_PHYSICS_LIMITS = { maxDurationS: 20, maxSteps: 20_000, maxStages: 256, maxStageLabel: 160 } as const;
 export type ImportedVector = [number, number, number];
@@ -31,6 +38,9 @@ export interface ImportedSample {
   geomPoses: Float32Array;
   actuatorForces?: number[];
   contacts?: ImportedContactForce[];
+  energy?: EnergyStepSnapshot;
+  controlTelemetry?: readonly LoopLiveTelemetry[];
+  sensorObservation?: SensorObservation;
 }
 export interface ImportedInitialPose {
   initial: ImportedSample;
@@ -51,7 +61,16 @@ export interface ImportedModelInfo {
   initial: ImportedSample;
 }
 export interface ImportedControlStage { timeS: number; controls: number[]; label?: string }
-export interface ImportedRunSettings { durationS: number; controls: number[]; pointId: string; referencePointId?: string; keyframe?: string; sequence?: ImportedControlStage[] }
+export interface ImportedRunSettings {
+  durationS: number;
+  controls: number[];
+  pointId: string;
+  referencePointId?: string;
+  keyframe?: string;
+  sequence?: ImportedControlStage[];
+  controlWiring?: ControlWiringConfig;
+  sensorCapabilities?: MountedSensorCapabilities;
+}
 
 export function controlSequenceIssue(settings: Pick<ImportedRunSettings, "sequence" | "durationS" | "controls">, actuators?: ImportedModelInfo["actuators"]): string {
   const { sequence, controls, durationS } = settings;
@@ -96,6 +115,8 @@ export interface ImportedLiveStepOptions {
   referencePointId?: string;
   perturbForceWorldN?: ImportedVector;
   stabilizer?: ClosedLoopStabilizerConfig;
+  controlWiring?: ControlWiringConfig;
+  sensorCapabilities?: MountedSensorCapabilities;
 }
 
 export interface ImportedPhysics {

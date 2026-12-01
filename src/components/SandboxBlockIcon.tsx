@@ -164,6 +164,133 @@ export function SandboxBlockIcon({
     );
   }
 
+  // Layer 1: Motor-from-Zero atomic parts
+  if (blockId === "motor_atom_stator") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <circle cx="18" cy="18" r="12.5" fill="#1e293b" stroke="#94a3b8" strokeWidth="2" />
+        <circle cx="18" cy="18" r="7" fill="#0f172a" stroke="#64748b" strokeWidth="1.8" strokeDasharray="3 1.8" />
+        <path d="M18 5.5v3M18 27.5v3M5.5 18h3M27.5 18h3" stroke="#cbd5e1" strokeWidth="1.5" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (blockId === "motor_atom_windings") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <circle cx="18" cy="18" r="11" fill="none" stroke="#d97706" strokeWidth="4.2" strokeDasharray="5 2.4" />
+        <circle cx="18" cy="18" r="6" fill="#0f172a" stroke="#fde047" strokeWidth="1.3" />
+      </svg>
+    );
+  }
+
+  if (blockId === "motor_atom_rotor_pm") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="16" y="4" width="4" height="28" rx="1.2" fill="#cbd5e1" />
+        <rect x="11" y="11" width="7" height="14" rx="1.5" fill="#7f1d1d" stroke="#f87171" strokeWidth="1.5" />
+        <rect x="18" y="11" width="7" height="14" rx="1.5" fill="#0c4a6e" stroke="#38bdf8" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+
+  if (blockId === "motor_atom_bearing") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="6" y="6" width="24" height="24" rx="5" fill="#1e293b" stroke="#cbd5e1" strokeWidth="1.7" />
+        <circle cx="18" cy="18" r="8" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.6" />
+        <circle cx="18" cy="18" r="4" fill="#0f172a" stroke="#5eead4" strokeWidth="1.6" />
+        <circle cx="18" cy="11.8" r="1.1" fill="#e2e8f0" />
+        <circle cx="24.2" cy="18" r="1.1" fill="#e2e8f0" />
+        <circle cx="18" cy="24.2" r="1.1" fill="#e2e8f0" />
+        <circle cx="11.8" cy="18" r="1.1" fill="#e2e8f0" />
+      </svg>
+    );
+  }
+
+  if (blockId === "motor_atom_hall") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="6" y="13" width="24" height="10" rx="2" fill="#451a03" stroke="#fbbf24" strokeWidth="1.6" />
+        <rect x="9" y="15.5" width="4" height="5" rx="0.8" fill="#fde047" />
+        <rect x="16" y="15.5" width="4" height="5" rx="0.8" fill="#fde047" />
+        <rect x="23" y="15.5" width="4" height="5" rx="0.8" fill="#fde047" />
+      </svg>
+    );
+  }
+
+  if (blockId === "motor_atom_esc") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="6" y="8" width="24" height="20" rx="3" fill="#0f172a" stroke="#5eead4" strokeWidth="1.6" />
+        <rect x="12" y="13" width="12" height="10" rx="1.5" fill="#1e293b" stroke="#94a3b8" strokeWidth="1.3" />
+        <path d="M9 12h2M9 18h2M9 24h2M25 12h2M25 18h2M25 24h2" stroke="#eab308" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  // Layer 2: Energy, Propellant & Heatsink blocks
+  if (blockId === "energy_battery_6s" || blockId === "energy_battery_hv") {
+    const isHv = blockId === "energy_battery_hv";
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="6" y="10" width="22" height="16" rx="3" fill={isHv ? "#1e1b4b" : "#064e3b"} stroke={isHv ? "#818cf8" : "#34d399"} strokeWidth="1.8" />
+        <rect x="28" y="14.5" width="3" height="7" rx="1" fill={isHv ? "#a5b4fc" : "#6ee7b7"} />
+        <path d="M18 13l-3 5h4l-2 5" stroke="#fde047" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (blockId === "energy_propellant_tank") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="10" y="5" width="16" height="26" rx="6" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.8" />
+        <rect x="11.5" y="16" width="13" height="13.5" rx="4.5" fill="#0284c7" fillOpacity="0.65" />
+        <line x1="11" y1="16" x2="25" y2="16" stroke="#38bdf8" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+
+  if (blockId === "energy_heatsink_fin") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="6" y="23" width="24" height="5" rx="1.2" fill="#334155" stroke="#cbd5e1" strokeWidth="1.6" />
+        <path d="M9 23V10M13.5 23V10M18 23V10M22.5 23V10M27 23V10" stroke="#94a3b8" strokeWidth="2.2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  // Layer 3: Sensor atomic blocks
+  if (blockId === "sensor_imu_6dof") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="8" y="9" width="20" height="18" rx="3" fill="#451a03" stroke="#fbbf24" strokeWidth="1.8" />
+        <path d="M18 18V12M18 18h6M18 18l-4.5 4" stroke="#5eead4" strokeWidth="1.6" strokeLinecap="round" />
+        <circle cx="18" cy="18" r="2" fill="#fde047" />
+      </svg>
+    );
+  }
+
+  if (blockId === "sensor_altimeter_lidar") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <rect x="11" y="6" width="14" height="11" rx="2.5" fill="#451a03" stroke="#fbbf24" strokeWidth="1.8" />
+        <path d="M15 17l-4 12M21 17l4 12M18 17v12" stroke="#38bdf8" strokeWidth="1.5" strokeDasharray="2.5 2" strokeLinecap="round" />
+        <line x1="9" y1="30" x2="27" y2="30" stroke="#94a3b8" strokeWidth="1.6" strokeLinecap="round" />
+      </svg>
+    );
+  }
+
+  if (blockId === "sensor_rotary_encoder") {
+    return (
+      <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">
+        <circle cx="18" cy="18" r="11" fill="#0f172a" stroke="#64748b" strokeWidth="1.8" />
+        <circle cx="18" cy="18" r="7.5" fill="none" stroke="#5eead4" strokeWidth="2.2" strokeDasharray="2.2 2.2" />
+        <circle cx="18" cy="18" r="2.8" fill="#fbbf24" />
+      </svg>
+    );
+  }
+
   if (blockId === "grid_fin") {
     return (
       <svg viewBox="0 0 36 36" fill="none" className={className} aria-hidden="true">

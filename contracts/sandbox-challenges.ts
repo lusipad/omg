@@ -6,6 +6,7 @@ import {
   type ArticulatedSolveResult,
 } from "./articulated-kinematics";
 import { hasFeedRole, hasServoRole } from "./device-model-binding";
+import { isEnergyBlockId, SANDBOX_ENERGY_BLOCKS } from "./energy-ports";
 import {
   parseMechanicalAssembly,
   upsertMechanicalAssembly,
@@ -14,7 +15,15 @@ import {
   type MechanicalFrame,
   type MechanicalPart,
 } from "./mechanical-assembly";
+import {
+  classifyMotorAtomRole,
+  findBestMotorAtomSnapTarget,
+  isMotorAtomBlockId,
+  resolveNodeEmergentMotor,
+  SANDBOX_MOTOR_ATOM_BLOCKS,
+} from "./motor-from-zero";
 import { PRIMITIVE_SHAPE_LABELS, primitiveBoundingBoxMm, type AxisDir, type PrimitiveFinish, type PrimitivePartSpec } from "./primitive-parts";
+import { isSensorAtomBlockId, SANDBOX_SENSOR_ATOM_BLOCKS } from "./sensor-control";
 import { upsertTwinSystem, type TwinSystemAssembly } from "./system-twin";
 import { buildPrimitivePartPackage, packageKey, parseDevicePackage, type DeviceModelBinding, type DevicePackage, type DeviceParameterEntry } from "./twin-device";
 import { emptyWorkspace, installPackage, parseWorkspace, type TwinWorkspace } from "./twin-simulation";
@@ -424,6 +433,11 @@ export const SANDBOX_BLOCKS: readonly SandboxBlockDefinition[] = [
     roleHint: "frame",
     behavior: { kind: "moving_table", massKg: 0.05 },
   },
+
+  // ⑧ 从 0 造电机电磁/机械原子件、机载能源/推进剂贮箱与实体闭环传感器
+  ...SANDBOX_MOTOR_ATOM_BLOCKS,
+  ...SANDBOX_ENERGY_BLOCKS,
+  ...SANDBOX_SENSOR_ATOM_BLOCKS,
 ];
 
 export interface RealVendorBomPreset {
@@ -623,8 +637,12 @@ export function matingInputAndExplode(
     case "center":
     case "pump_bay":
       return { inputPosMm: [0, 0, 0], explodeVecMm: [0, 0, 65] };
+    case "hall_slot":
+      return { inputPosMm: [0, 0, -dz / 2], explodeVecMm: [0, 0, -55] };
+    case "esc_pad":
+      return { inputPosMm: [0, 0, -dz / 2], explodeVecMm: [0, 0, -80] };
     default:
-      // top, top_front, top_rear, pos_z, carriage_top, sensor_mount, etc.
+      // top, top_front, top_rear, pos_z, carriage_top, sensor_mount, bearing_seat, winding_slot, rotor_bore, etc.
       return { inputPosMm: [0, 0, -dz / 2], explodeVecMm: [0, 0, 75] };
   }
 }
@@ -680,11 +698,13 @@ export function placeRootBlockInSandbox(
     ...(block.defaultThruster ? { thruster: block.defaultThruster } : {}),
   };
   const outMount =
-    block.spec.shape === "spindle_cutter"
-      ? "tool_tip"
-      : block.spec.shape === "linear_rail_block"
-        ? "carriage_top"
-        : "top";
+    blockId === "motor_atom_rotor_pm"
+      ? "shaft_tip"
+      : block.spec.shape === "spindle_cutter"
+        ? "tool_tip"
+        : block.spec.shape === "linear_rail_block"
+          ? "carriage_top"
+          : "top";
 
   const nextAssembly = parseMechanicalAssembly({
     ...assembly,
@@ -854,6 +874,12 @@ export function snapBlockOntoAssembly(
     blockId === "arm_link" ||
     blockId === "column_4080";
 
+  const isMotorSubAtom = isMotorAtomBlockId(blockId) && blockId !== "motor_atom_rotor_pm";
+  const rootNode = assembly.nodes[0];
+  const rootPkg = rootNode ? ws.packages.find((p) => packageKey(p) === rootNode.packageKey) : undefined;
+  const isStandaloneMotorBuild =
+    Boolean(rootNode) && classifyMotorAtomRole(rootNode!.id, rootNode!.label, rootPkg) !== null;
+
   const isBottomOrSubcomponent =
     blockId === "passive_wheel" ||
     blockId === "hub_motor_y" ||
@@ -863,16 +889,27 @@ export function snapBlockOntoAssembly(
     blockId === "pump_impeller" ||
     blockId === "passive_blade" ||
     blockId === "grid_fin" ||
+    isMotorSubAtom ||
+    isEnergyBlockId(blockId) ||
+    isSensorAtomBlockId(blockId) ||
     parentMountId === "bottom" ||
     parentMountId === "neg_z" ||
     parentMountId === "pump_bay" ||
     parentMountId === "shaft_tip" ||
+    parentMountId === "bearing_seat" ||
+    parentMountId === "winding_slot" ||
+    parentMountId === "hall_slot" ||
+    parentMountId === "esc_pad" ||
     parentMountId.startsWith("pos_y_") ||
     parentMountId.startsWith("neg_y_") ||
     parentMountId.startsWith("rim_");
 
   let nextOutput = assembly.output;
-  if (effectiveSpec.shape === "spindle_cutter") {
+  if (blockId === "motor_atom_rotor_pm" && (isStandaloneMotorBuild || parentMountId === "rotor_bore" || parentMountId === "rotor_journal")) {
+    if (isStandaloneMotorBuild) {
+      nextOutput = { node: addedNodeId, mount: "shaft_tip" };
+    }
+  } else if (effectiveSpec.shape === "spindle_cutter") {
     nextOutput = { node: addedNodeId, mount: "tool_tip" };
   } else if (blockId === "gripper_tip" || block.defaultJoint.type === "slide") {
     nextOutput = { node: addedNodeId, mount: effectiveSpec.shape === "linear_rail_block" ? "carriage_top" : "top" };
@@ -2186,6 +2223,13 @@ export const SANDBOX_MOUNT_LABELS: Record<string, string> = {
   pin_a: "左端铰孔 (pin_a)",
   pin_b: "右端铰孔 (pin_b)",
   pump_bay: "同轴涡轮泵舱位 (pump_bay)",
+  bearing_seat: "定子轴承端盖座 (bearing_seat)",
+  winding_slot: "定子铜绕组槽膛 (winding_slot)",
+  rotor_bore: "永磁转子气隙内膛 (rotor_bore)",
+  rotor_journal: "轴承内圈转轴位 (rotor_journal)",
+  hall_slot: "霍尔磁敏传感槽 (hall_slot)",
+  esc_pad: "FOC 电调安装底板 (esc_pad)",
+  out: "子总成动力输出口 (out)",
   center: "中心点",
 };
 
@@ -2215,7 +2259,14 @@ export function findBestSnapTarget(
   const nodeById = new Map(assembly.nodes.map((n) => [n.id, n]));
 
   const isFrameMountedAccessory =
-    blockId === "limit_switch" || blockId === "servo_motor" || blockId === "ball_screw" || blockId === "gusset_l";
+    blockId === "limit_switch" ||
+    blockId === "servo_motor" ||
+    blockId === "ball_screw" ||
+    blockId === "gusset_l" ||
+    blockId === "energy_battery_6s" ||
+    blockId === "energy_battery_hv" ||
+    blockId === "energy_heatsink_fin" ||
+    isSensorAtomBlockId(blockId);
 
   const makeHit = (parentNode: MechanicalAssembly["nodes"][number], mountId: string): BestSnapTarget => ({
     parentNodeId: parentNode.id,
@@ -2224,11 +2275,25 @@ export function findBestSnapTarget(
     mountLabel: labelForSandboxMount(mountId),
   });
 
+  // Coaxial affinity for Motor-from-Zero atomic parts onto stator / bearing seats
+  if (isMotorAtomBlockId(blockId)) {
+    const atomSnap = findBestMotorAtomSnapTarget(ws, assembly, blockId, preferredParentId);
+    if (atomSnap) {
+      const targetParent = nodeById.get(atomSnap.parentNodeId);
+      if (targetParent) return makeHit(targetParent, atomSnap.parentMountId);
+    }
+  }
+
   const hasChild = (parentId: string, predicate?: (n: MechanicalAssembly["nodes"][number]) => boolean) =>
     assembly.nodes.some((n) => n.parent?.node === parentId && (predicate ? predicate(n) : true));
 
   const freeOutputsOf = (parentNode: MechanicalAssembly["nodes"][number]) => {
     const pkg = pkgByKey.get(parentNode.packageKey);
+    if (pkg?.mechanics?.kind === "assembly") {
+      return occupied.has(`${parentNode.id}::out`)
+        ? []
+        : [{ id: "out", positionMm: [0, 0, 0] as [number, number, number], quatWxyz: Q_ID }];
+    }
     if (pkg?.mechanics?.kind !== "part") return [];
     return pkg.mechanics.outputs.filter(
       (out) =>
@@ -2244,14 +2309,24 @@ export function findBestSnapTarget(
     if (blockId === "pump_impeller") {
       const motor = assembly.nodes.find((n) => {
         const pkg = pkgByKey.get(n.packageKey);
+        const isEncapZ =
+          pkg?.mechanics?.kind === "assembly" &&
+          Math.abs(resolveNodeEmergentMotor(ws, pkg, n.id, n.label, assembly)?.jointAxis[2] ?? 0) > 0.5;
         return (
-          (n.id.startsWith("bldc_motor") || (pkg?.primitive?.shape === "servo_motor_body" && pkg.primitive.axis === "z")) &&
+          (n.id.startsWith("bldc_motor") ||
+            classifyMotorAtomRole(n.id, n.label, pkg) === "pm_rotor" ||
+            isEncapZ ||
+            (pkg?.primitive?.shape === "servo_motor_body" && pkg.primitive.axis === "z")) &&
           !hasChild(n.id)
         );
       });
       if (motor) {
         const free = freeOutputsOf(motor);
-        const pick = free.find((o) => o.id === "shaft_tip") ?? free.find((o) => o.id === "top") ?? free[0];
+        const pick =
+          free.find((o) => o.id === "shaft_tip") ??
+          free.find((o) => o.id === "out") ??
+          free.find((o) => o.id === "top") ??
+          free[0];
         if (pick) return makeHit(motor, pick.id);
       }
     }
@@ -2260,9 +2335,11 @@ export function findBestSnapTarget(
       const rotorMotor = assembly.nodes.find((n) => {
         const pkg = pkgByKey.get(n.packageKey);
         const isSpinZ =
-          pkg?.mechanics?.kind === "part" &&
-          pkg.mechanics.joint.type === "hinge" &&
-          Math.abs(pkg.mechanics.joint.axis[2]) > 0.5;
+          (pkg?.mechanics?.kind === "part" &&
+            pkg.mechanics.joint.type === "hinge" &&
+            Math.abs(pkg.mechanics.joint.axis[2]) > 0.5) ||
+          (pkg?.mechanics?.kind === "assembly" &&
+            Math.abs(resolveNodeEmergentMotor(ws, pkg, n.id, n.label, assembly)?.jointAxis[2] ?? 0) > 0.5);
         return (
           isSpinZ &&
           !hasChild(n.id, (c) => c.id.startsWith("passive_blade") || Boolean(c.thruster?.coupleMode === "rotor_aero"))
@@ -2270,7 +2347,11 @@ export function findBestSnapTarget(
       });
       if (rotorMotor) {
         const free = freeOutputsOf(rotorMotor);
-        const pick = free.find((o) => o.id === "shaft_tip") ?? free.find((o) => o.id === "top") ?? free[0];
+        const pick =
+          free.find((o) => o.id === "shaft_tip") ??
+          free.find((o) => o.id === "out") ??
+          free.find((o) => o.id === "top") ??
+          free[0];
         if (pick) return makeHit(rotorMotor, pick.id);
       }
     }
@@ -2281,7 +2362,9 @@ export function findBestSnapTarget(
         const isYMotor =
           n.id.startsWith("hub_motor_y") ||
           n.id.startsWith("passive_hinge") ||
-          (pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "hinge" && Math.abs(pkg.mechanics.joint.axis[1]) > 0.5);
+          (pkg?.mechanics?.kind === "part" && pkg.mechanics.joint.type === "hinge" && Math.abs(pkg.mechanics.joint.axis[1]) > 0.5) ||
+          (pkg?.mechanics?.kind === "assembly" &&
+            Math.abs(resolveNodeEmergentMotor(ws, pkg, n.id, n.label, assembly)?.jointAxis[1] ?? 0) > 0.5);
         return (
           isYMotor &&
           !hasChild(n.id, (c) => pkgByKey.get(c.packageKey)?.primitive?.finish === "rubber_grip")
@@ -2292,7 +2375,7 @@ export function findBestSnapTarget(
         const prefOut = hub.parent?.mount.startsWith("neg_y") ? "neg_y" : "pos_y";
         const pick =
           free.find((o) => o.id === prefOut) ??
-          free.find((o) => o.id === "pos_y" || o.id === "neg_y" || o.id === "shaft_tip") ??
+          free.find((o) => o.id === "pos_y" || o.id === "neg_y" || o.id === "shaft_tip" || o.id === "out") ??
           free[0];
         if (pick) return makeHit(hub, pick.id);
       }
@@ -2317,16 +2400,24 @@ export function findBestSnapTarget(
     }
 
     if (blockId === "bldc_motor") {
+      const isZMotorChild = (c: MechanicalAssembly["nodes"][number]) => {
+        const cPkg = pkgByKey.get(c.packageKey);
+        return (
+          c.id.startsWith("bldc_motor") ||
+          classifyMotorAtomRole(c.id, c.label, cPkg) !== null ||
+          Boolean(cPkg?.mechanics?.kind === "assembly" && resolveNodeEmergentMotor(ws, cPkg, c.id, c.label, assembly))
+        );
+      };
       const yokeWithFreeBay = assembly.nodes.find(
         (n) =>
           freeOutputsOf(n).some((o) => o.id === "pump_bay") &&
-          !hasChild(n.id, (c) => c.id.startsWith("bldc_motor") && c.parent?.mount === "pump_bay"),
+          !hasChild(n.id, (c) => isZMotorChild(c) && c.parent?.mount === "pump_bay"),
       );
       if (yokeWithFreeBay) return makeHit(yokeWithFreeBay, "pump_bay");
       const yokeWithFreeTop = assembly.nodes.find(
         (n) =>
           n.parent?.mount !== "bottom" &&
-          hasChild(n.id, (c) => c.id.startsWith("bldc_motor") && c.parent?.mount === "pump_bay") &&
+          hasChild(n.id, (c) => isZMotorChild(c) && c.parent?.mount === "pump_bay") &&
           freeOutputsOf(n).some((o) => o.id === "top"),
       );
       if (yokeWithFreeTop) return makeHit(yokeWithFreeTop, "top");
@@ -2348,7 +2439,7 @@ export function findBestSnapTarget(
   const candidateIds = [...new Set(candidateIdsRaw)];
 
   const preferredMounts: readonly string[] = isFrameMountedAccessory
-    ? ["neg_y", "pos_x", "neg_x", "pos_y", "motor_mount", "bearing_mount", "top", "bottom"]
+    ? ["neg_y", "pos_y", "pos_x", "neg_x", "rim_px", "rim_nx", "rim_py", "rim_ny", "top_front", "top_rear", "motor_mount", "bearing_mount", "top", "bottom"]
     : blockId === "hub_motor_y"
       ? ["pos_y_front", "neg_y_front", "pos_y_rear", "neg_y_rear", "pos_y", "neg_y"]
       : blockId === "bldc_motor"

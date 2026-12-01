@@ -1,5 +1,15 @@
 import type { MainModule, MjData, MjModel } from "@mujoco/mujoco";
 import {
+  createEnergyRuntimeState,
+  decodeEnergyTopologyFromNumerics,
+  estimateEnergyStepInputFromPhysics,
+  readEnergySnapshot,
+  resetEnergyRuntimeState,
+  stepEnergyRuntime,
+  type EnergyRuntimeState,
+  type EnergyStepSnapshot,
+} from "@contracts/energy-ports";
+import {
   controlSequenceIssue,
   IMPORTED_PHYSICS_LIMITS,
   type ClosedLoopStabilizerConfig,
@@ -13,6 +23,17 @@ import {
   type ImportedSample,
   type ImportedVector,
 } from "@contracts/imported-physics";
+import {
+  createPidRuntimeState,
+  extractKinematicsObservation,
+  resetPidRuntimeState,
+  stepControlWiring,
+  type LoopLiveTelemetry,
+  type MountedSensorCapabilities,
+  type SensorChannelCapability,
+  type SensorMetric,
+  type SensorObservation,
+} from "@contracts/sensor-control";
 import { importedGeometry, vector } from "./imported-physics-geometry";
 
 function compiledName(mj: MainModule, model: MjModel, type: number, address: number, id: number, fallback: string) {
@@ -83,6 +104,55 @@ interface MotorCouplingBinding {
   readonly dragArmM: number;
 }
 
+interface TankBodyBinding {
+  readonly bodyId: number;
+  readonly initialMassKg: number;
+  readonly dryMassKg: number;
+  readonly propellantMassKg: number;
+  readonly propellantShare: number;
+  readonly initialInertia: readonly [number, number, number];
+}
+
+function buildDecodedSensorCapabilities(
+  hasImu: boolean,
+  hasAltimeter: boolean,
+  hasEncoder: boolean,
+): MountedSensorCapabilities {
+  const mkChan = (
+    kind: "imu" | "altimeter" | "encoder",
+    online: boolean,
+    name: string,
+    recBlock: "sensor_imu_6dof" | "sensor_altimeter_lidar" | "sensor_rotary_encoder",
+  ): SensorChannelCapability => ({
+    kind,
+    online,
+    hasPhysicalHardware: online,
+    source: online ? "mounted_block" : "missing",
+    statusLabel: online ? "已装实体传感器" : "未装传感器（盲飞离线）",
+    badgeText: online ? `${name} 在线` : `${name}离线 — 请在自由拼装加装传感器`,
+    providerNodeIds: [],
+    recommendedBlockId: recBlock,
+  });
+  const availableMetrics: SensorMetric[] = [
+    ...(hasImu ? (["pitch_deg", "roll_deg", "yaw_rate_dps"] as const) : []),
+    ...(hasAltimeter ? (["altitude_m", "vertical_speed_ms"] as const) : []),
+    ...(hasEncoder ? (["forward_speed_ms"] as const) : []),
+  ];
+  const anyOnline = hasImu || hasAltimeter || hasEncoder;
+  return {
+    hasImu,
+    hasAltimeter,
+    hasEncoder,
+    virtualBenchSensor: false,
+    summaryStatusLabel: anyOnline ? "已装实体传感器" : "未装传感器（盲飞离线）",
+    imu: mkChan("imu", hasImu, "IMU", "sensor_imu_6dof"),
+    altimeter: mkChan("altimeter", hasAltimeter, "高度计", "sensor_altimeter_lidar"),
+    encoder: mkChan("encoder", hasEncoder, "编码器", "sensor_rotary_encoder"),
+    availableMetrics,
+    mountedSensorNodeIds: [],
+  };
+}
+
 // 调用方拥有 model，每次批处理运行使用独立的 mjData，实时交互会话按需惰性持有 liveData。
 export function createImportedPhysics(mj: MainModule, model: MjModel) {
   const warnings: string[] = [];
@@ -117,18 +187,35 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
   if (!(vehicleMassKg > 0)) vehicleMassKg = 1.0;
 
   const motorCouplings: MotorCouplingBinding[] = [];
+  const numericEntries: { name: string; data: number[] }[] = [];
+  let decodedCapFlags: [boolean, boolean, boolean] = [false, false, false];
+
   for (let i = 0; i < model.nnumeric; i++) {
     const adrName = model.name_numericadr[i];
     if (adrName < 0 || !model.names[adrName]) continue;
     const rawName = mj.mj_id2name(model, mj.mjtObj.mjOBJ_NUMERIC.value, i);
+    const sz = model.numeric_size[i] ?? 0;
+    const dAdr = model.numeric_adr[i] ?? 0;
+    const numArr: number[] = [];
+    for (let k = 0; k < sz; k++) numArr.push(Number(model.numeric_data[dAdr + k] ?? 0));
+    numericEntries.push({ name: rawName, data: numArr });
+
+    if (rawName === "gy_sc_caps" && sz >= 3) {
+      decodedCapFlags = [
+        Number(numArr[0] ?? 0) >= 0.5,
+        Number(numArr[1] ?? 0) >= 0.5,
+        Number(numArr[2] ?? 0) >= 0.5,
+      ];
+      continue;
+    }
+
     if (!rawName.startsWith("gy_mc__")) continue;
     const parts = rawName.split("__");
-    if (parts.length !== 4 || model.numeric_size[i] < 4) continue;
+    if (parts.length !== 4 || sz < 4) continue;
     const siteId = mj.mj_name2id(model, mj.mjtObj.mjOBJ_SITE.value, parts[1]!);
     const bodyId = mj.mj_name2id(model, mj.mjtObj.mjOBJ_BODY.value, parts[2]!);
     const jointId = mj.mj_name2id(model, mj.mjtObj.mjOBJ_JOINT.value, parts[3]!);
     if (siteId < 0 || bodyId < 0 || jointId < 0) continue;
-    const dAdr = model.numeric_adr[i];
     const dofAdr = model.jnt_dofadr[jointId];
     const kindCode = model.numeric_data[dAdr];
     const maxForceN = model.numeric_data[dAdr + 1];
@@ -140,6 +227,97 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
   }
   const coupledBodyIds = [...new Set(motorCouplings.map((c) => c.bodyId))];
 
+  const decodedEnergyTopology = decodeEnergyTopologyFromNumerics(numericEntries);
+  const defaultSensorCapabilities = buildDecodedSensorCapabilities(
+    decodedCapFlags[0],
+    decodedCapFlags[1],
+    decodedCapFlags[2],
+  );
+
+  let rootFreeJointId = -1;
+  for (let j = 0; j < model.njnt; j++) {
+    if (model.jnt_type[j] === mj.mjtJoint.mjJNT_FREE.value && model.jnt_bodyid[j] === primaryRootBodyId) {
+      rootFreeJointId = j;
+      break;
+    }
+  }
+
+  const actuatorDofAdrs: number[] = Array.from({ length: model.nu }, (_, i) => {
+    if (model.actuator_trntype[i] !== mj.mjtTrn.mjTRN_JOINT.value) return -1;
+    const jId = model.actuator_trnid[2 * i] ?? -1;
+    return jId >= 0 ? (model.jnt_dofadr[jId] ?? -1) : -1;
+  });
+
+  // Snapshot initial wet body_mass & body_inertia for propellant tanks so resets never leak burned mass across runs
+  const tankBindings: TankBodyBinding[] = [];
+  if (decodedEnergyTopology && decodedEnergyTopology.tankNodes.length > 0) {
+    for (const tank of decodedEnergyTopology.tankNodes) {
+      const bId = mj.mj_name2id(model, mj.mjtObj.mjOBJ_BODY.value, tank.sanitizedBodyName);
+      if (bId <= 0) continue;
+      const initM = Number(model.body_mass[bId] ?? tank.wetMassKg);
+      const initI: [number, number, number] = [
+        Number(model.body_inertia[3 * bId] ?? 1e-4),
+        Number(model.body_inertia[3 * bId + 1] ?? 1e-4),
+        Number(model.body_inertia[3 * bId + 2] ?? 1e-4),
+      ];
+      const safeDry = Math.min(initM * 0.95, Math.max(0.02, tank.dryMassKg));
+      tankBindings.push({
+        bodyId: bId,
+        initialMassKg: initM,
+        dryMassKg: safeDry,
+        propellantMassKg: Math.max(0, initM - safeDry),
+        propellantShare: tank.propellantShare,
+        initialInertia: initI,
+      });
+    }
+  }
+
+  let constScratchData: MjData | null = null;
+  function getConstScratch(): MjData {
+    if (!constScratchData) constScratchData = new mj.MjData(model);
+    return constScratchData;
+  }
+
+  function restoreTankWetMasses() {
+    if (tankBindings.length === 0) return;
+    let changed = false;
+    for (const tb of tankBindings) {
+      if (Math.abs(Number(model.body_mass[tb.bodyId]) - tb.initialMassKg) > 1e-7) {
+        model.body_mass[tb.bodyId] = tb.initialMassKg;
+        model.body_inertia[3 * tb.bodyId] = tb.initialInertia[0];
+        model.body_inertia[3 * tb.bodyId + 1] = tb.initialInertia[1];
+        model.body_inertia[3 * tb.bodyId + 2] = tb.initialInertia[2];
+        changed = true;
+      }
+    }
+    if (changed) {
+      mj.mj_setConst(model, getConstScratch());
+    }
+  }
+
+  function updateTankDynamicMasses(propellantRemainingKg: number) {
+    if (!decodedEnergyTopology || tankBindings.length === 0) return;
+    const burnedTotalKg = Math.max(
+      0,
+      decodedEnergyTopology.initialPropellantMassKg - propellantRemainingKg,
+    );
+    let changed = false;
+    for (const tb of tankBindings) {
+      const targetMass = Math.max(tb.dryMassKg, tb.initialMassKg - burnedTotalKg * tb.propellantShare);
+      if (Math.abs(Number(model.body_mass[tb.bodyId]) - targetMass) > 1e-5) {
+        const scale = targetMass / Math.max(1e-4, tb.initialMassKg);
+        model.body_mass[tb.bodyId] = targetMass;
+        model.body_inertia[3 * tb.bodyId] = tb.initialInertia[0] * scale;
+        model.body_inertia[3 * tb.bodyId + 1] = tb.initialInertia[1] * scale;
+        model.body_inertia[3 * tb.bodyId + 2] = tb.initialInertia[2] * scale;
+        changed = true;
+      }
+    }
+    if (changed) {
+      mj.mj_setConst(model, getConstScratch());
+    }
+  }
+
   const keyframes = new Map<string, number>();
   for (let id = 0; id < model.nkey; id++) {
     const address = model.name_keyadr[id];
@@ -147,6 +325,7 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
   }
 
   function resetData(data: MjData, keyframe?: string) {
+    restoreTankWetMasses();
     if (keyframe === undefined) {
       mj.mj_resetData(model, data);
       return;
@@ -229,7 +408,54 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     return list;
   }
 
-  function readSample(d: MjData, point: typeof targets[number], reference?: typeof targets[number], withContacts = false): ImportedSample {
+  function readRootZ(d: MjData): number {
+    if (rootFreeJointId >= 0) {
+      const pAdr = model.jnt_qposadr[rootFreeJointId] ?? 0;
+      return Number((d.qpos as Float64Array)[pAdr + 2] ?? 0);
+    }
+    if (primaryRootBodyId > 0) {
+      return Number((d.xpos as Float64Array)[3 * primaryRootBodyId + 2] ?? 0);
+    }
+    return 0;
+  }
+
+  function computeObservation(d: MjData, baseAltM: number): SensorObservation {
+    if (rootFreeJointId >= 0) {
+      const pAdr = model.jnt_qposadr[rootFreeJointId] ?? 0;
+      const vAdr = model.jnt_dofadr[rootFreeJointId] ?? 0;
+      const qpos = d.qpos as Float64Array;
+      const qvel = d.qvel as Float64Array;
+      return extractKinematicsObservation(
+        [qpos[pAdr + 3] ?? 1, qpos[pAdr + 4] ?? 0, qpos[pAdr + 5] ?? 0, qpos[pAdr + 6] ?? 0],
+        [qpos[pAdr] ?? 0, qpos[pAdr + 1] ?? 0, qpos[pAdr + 2] ?? 0],
+        [qvel[vAdr] ?? 0, qvel[vAdr + 1] ?? 0, qvel[vAdr + 2] ?? 0],
+        [qvel[vAdr + 3] ?? 0, qvel[vAdr + 4] ?? 0, qvel[vAdr + 5] ?? 0],
+        baseAltM,
+      );
+    }
+    const b = primaryRootBodyId;
+    const xpos = d.xpos as Float64Array;
+    const xquat = d.xquat as Float64Array;
+    return extractKinematicsObservation(
+      [xquat[4 * b] ?? 1, xquat[4 * b + 1] ?? 0, xquat[4 * b + 2] ?? 0, xquat[4 * b + 3] ?? 0],
+      [xpos[3 * b] ?? 0, xpos[3 * b + 1] ?? 0, xpos[3 * b + 2] ?? 0],
+      [0, 0, 0],
+      [0, 0, 0],
+      baseAltM,
+    );
+  }
+
+  function readSample(
+    d: MjData,
+    point: typeof targets[number],
+    reference?: typeof targets[number],
+    withContacts = false,
+    extra?: {
+      energy?: EnergyStepSnapshot;
+      baseAltM?: number;
+      controlTelemetry?: readonly LoopLiveTelemetry[];
+    },
+  ): ImportedSample {
     mj.mj_kinematics(model, d);
     const p: Float64Array = d.geom_xpos, q: Float64Array = d.geom_xquat, poses = new Float32Array(7 * ids.length);
     ids.forEach((id, i) => {
@@ -241,6 +467,7 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       throw new Error("积分产生了超出数值范围的反馈。");
     }
     const actuatorForces = model.nu > 0 ? Array.from(d.actuator_force as Float64Array) : undefined;
+    const sensorObservation = computeObservation(d, extra?.baseAltM ?? defaultInitialRootZ);
     const sample: ImportedSample = {
       timeS: d.time,
       qpos,
@@ -249,6 +476,9 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       geomPoses: poses,
       ...(actuatorForces && { actuatorForces }),
       ...(withContacts && { contacts: extractContacts(d) }),
+      ...(extra?.energy ? { energy: extra.energy } : {}),
+      ...(extra?.controlTelemetry ? { controlTelemetry: extra.controlTelemetry } : {}),
+      sensorObservation,
     };
     if (reference) {
       sample.referenceM = observe(d, reference);
@@ -257,12 +487,20 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     return sample;
   }
 
+  let defaultInitialRootZ = 0;
   let info: ImportedModelInfo;
   const start = new mj.MjData(model);
   try {
     resetData(start);
     mj.mj_forward(model, start);
-    const initial = readSample(start, targets[0], undefined, true);
+    defaultInitialRootZ = readRootZ(start);
+    const initEnergy = decodedEnergyTopology
+      ? readEnergySnapshot(createEnergyRuntimeState(decodedEnergyTopology))
+      : undefined;
+    const initial = readSample(start, targets[0], undefined, true, {
+      energy: initEnergy,
+      baseAltM: defaultInitialRootZ,
+    });
     const actuators = Array.from({ length: model.nu }, (_, i) => {
       const limits = range(model.actuator_ctrllimited, model.actuator_ctrlrange, i), initialCtrl: number = start.ctrl[i];
       return {
@@ -274,7 +512,59 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       points: targets.map(({ id, name, kind, index }) => ({ id, name, kind, initialM: observe(start, { kind, index }) })) };
   } finally { start.delete(); }
 
-  function applyMotorCouplingsAndPerturb(data: MjData, perturbForceWorldN?: ImportedVector) {
+  const actuatorUnits = info.actuators.map((a) => a.unit);
+  const actuatorRanges = info.actuators.map((a) => a.range);
+
+  function applyEnergyControlScales(data: MjData, snap: EnergyStepSnapshot | undefined) {
+    if (!snap) return;
+    const thrustScale = snap.effectiveThrustScale;
+    const torqueScale = snap.effectiveTorqueScale;
+    if (thrustScale === 1 && torqueScale === 1) return;
+    const ctrl = data.ctrl as Float64Array;
+    for (let i = 0; i < ctrl.length; i++) {
+      ctrl[i] = (ctrl[i] ?? 0) * (actuatorUnits[i] === "N" ? thrustScale : torqueScale);
+    }
+  }
+
+  function advanceEnergyFromData(
+    data: MjData,
+    energyState: EnergyRuntimeState | null,
+    coupledPumpThrustN: number,
+    coupledAeroThrustN: number,
+  ): EnergyStepSnapshot | undefined {
+    if (!energyState) return undefined;
+    const actForces = model.nu > 0 ? Array.from(data.actuator_force as Float64Array) : [];
+    const qvel = data.qvel as Float64Array;
+    const actVels = actuatorDofAdrs.map((adr) => (adr >= 0 ? Number(qvel[adr] ?? 0) : 0));
+    let peakConstraintN = 0;
+    if ((data.ncon ?? 0) > 0) {
+      const efc = data.efc_force as Float64Array;
+      const scanLen = Math.min(24, efc.length);
+      for (let i = 0; i < scanLen; i++) {
+        const f = Math.abs(Number(efc[i] ?? 0));
+        if (f > peakConstraintN) peakConstraintN = f;
+      }
+    }
+    const stepInput = estimateEnergyStepInputFromPhysics({
+      dtS: dt,
+      actuatorForces: actForces,
+      actuatorVelocities: actVels,
+      actuatorUnits,
+      coupledPumpThrustN,
+      coupledAeroThrustN,
+      peakContactForceN: peakConstraintN,
+    });
+    const snap = stepEnergyRuntime(energyState, stepInput);
+    updateTankDynamicMasses(snap.propellantRemainingKg);
+    return snap;
+  }
+
+  function applyMotorCouplingsAndPerturb(
+    data: MjData,
+    perturbForceWorldN?: ImportedVector,
+    thrustScale = 1,
+    torqueScale = 1,
+  ): { coupledPumpThrustN: number; coupledAeroThrustN: number } {
     const hasCouplings = motorCouplings.length > 0;
     const hasPerturb = Boolean(
       perturbForceWorldN &&
@@ -282,7 +572,7 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
           Math.abs(perturbForceWorldN[1]) > 1e-6 ||
           Math.abs(perturbForceWorldN[2]) > 1e-6),
     );
-    if (!hasCouplings && !hasPerturb) return;
+    if (!hasCouplings && !hasPerturb) return { coupledPumpThrustN: 0, coupledAeroThrustN: 0 };
 
     mj.mj_kinematics(model, data);
     mj.mj_comPos(model, data);
@@ -311,13 +601,16 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       }
     }
 
-    if (!hasCouplings) return;
+    if (!hasCouplings) return { coupledPumpThrustN: 0, coupledAeroThrustN: 0 };
 
     const siteXmat: Float64Array = data.site_xmat;
     const siteXpos: Float64Array = data.site_xpos;
     const xipos: Float64Array = data.xipos;
     const cvel: Float64Array = data.cvel;
     const qvel: Float64Array = data.qvel;
+
+    let coupledPumpThrustN = 0;
+    let coupledAeroThrustN = 0;
 
     for (const mc of motorCouplings) {
       const mOff = 9 * mc.siteId;
@@ -331,7 +624,10 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
           : (qvel[mc.dofAdr] ?? 0);
       const ratio = Math.abs(omega) / mc.ratedOmega;
       const scale = mc.kindCode === 2 ? Math.min(1.25, ratio * ratio) : Math.min(1.25, ratio);
-      const thrustN = mc.maxForceN * scale;
+      const energyGate = mc.kindCode === 2 ? torqueScale : thrustScale;
+      const thrustN = mc.maxForceN * scale * Math.max(0, energyGate);
+      if (mc.kindCode === 2) coupledAeroThrustN += thrustN;
+      else coupledPumpThrustN += thrustN;
       if (thrustN <= 1e-6) continue;
       const fx = thrustN * dx;
       const fy = thrustN * dy;
@@ -351,6 +647,8 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       xfrc[fOff + 4] += rz * fx - rx * fz + dragMag * dy;
       xfrc[fOff + 5] += rx * fy - ry * fx + dragMag * dz;
     }
+
+    return { coupledPumpThrustN, coupledAeroThrustN };
   }
 
   /**
@@ -362,6 +660,7 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     baseControls: readonly number[],
     stabilizer: ClosedLoopStabilizerConfig | undefined,
     state: { altIntegral: number; speedIntegral: number },
+    massDeltaKg = 0,
   ) {
     const ctrl: Float64Array = data.ctrl;
     if (!stabilizer || stabilizer.mode === "off" || primaryRootBodyId <= 0) {
@@ -440,7 +739,8 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     }
     const azCmd = Math.max(-0.65 * gMag, Math.min(1.05 * gMag, 7.5 * errZ - 5.6 * vz + 1.5 * state.altIntegral));
     const cosTilt = Math.max(0.55, uz);
-    const totalDesiredThrustN = Math.max(0, (vehicleMassKg * (gMag + azCmd)) / cosTilt);
+    const effectiveMassKg = Math.max(0.08, vehicleMassKg + massDeltaKg);
+    const totalDesiredThrustN = Math.max(0, (effectiveMassKg * (gMag + azCmd)) / cosTilt);
 
     // Count thrust sources (direct site motors + coupled pump/rotor motors)
     const directThrustActIndices: number[] = [];
@@ -512,14 +812,30 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     try {
       resetData(data, name);
       mj.mj_forward(model, data);
-      const initial = readSample(data, targets[0], undefined, true);
+      const baseAltM = readRootZ(data);
+      const initEnergy = decodedEnergyTopology
+        ? readEnergySnapshot(createEnergyRuntimeState(decodedEnergyTopology))
+        : undefined;
+      const initial = readSample(data, targets[0], undefined, true, {
+        energy: initEnergy,
+        baseAltM,
+      });
       const controls = Array.from(data.ctrl as Float64Array);
       if (!controls.every(Number.isFinite)) throw new Error(`初始关键帧“${name}”包含非有限控制值。`);
       return { initial, controls, pointsM: targets.map((point) => observe(data, point)) };
     } finally { data.delete(); }
   }
 
-  function run({ durationS, controls, pointId, referencePointId, keyframe, sequence }: ImportedRunSettings): ImportedSample[] {
+  function run({
+    durationS,
+    controls,
+    pointId,
+    referencePointId,
+    keyframe,
+    sequence,
+    controlWiring,
+    sensorCapabilities,
+  }: ImportedRunSettings): ImportedSample[] {
     const point = targets.find((p) => p.id === pointId);
     if (!point) throw new Error("模型中找不到指定的观测点。");
     const reference = referencePointId === undefined ? undefined : targets.find((p) => p.id === referencePointId);
@@ -538,12 +854,26 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     const intervals = Math.min(500, Math.max(1, Math.floor(1_000_000 / width) - 1));
     const stride = Math.max(1, Math.round(0.02 / dt), Math.ceil(steps / intervals));
     const data = new mj.MjData(model);
+    const runEnergy = decodedEnergyTopology ? createEnergyRuntimeState(decodedEnergyTopology) : null;
+    const runWiringPid = createPidRuntimeState();
+    const hasWiring = Boolean(controlWiring && controlWiring.enabled && controlWiring.loops.length > 0);
+    const effectiveCaps = sensorCapabilities ?? defaultSensorCapabilities;
+    let latestTelemetry: readonly LoopLiveTelemetry[] | undefined;
+
     try {
       resetData(data, keyframe);
       (data.ctrl as Float64Array).set(controls);
       mj.mj_forward(model, data);
-      const samples = [readSample(data, point, reference, true)];
+      const runInitialRootZ = readRootZ(data);
+      const samples = [
+        readSample(data, point, reference, true, {
+          energy: runEnergy ? readEnergySnapshot(runEnergy) : undefined,
+          baseAltM: runInitialRootZ,
+        }),
+      ];
       let stage = 0;
+      const baseStepControls = new Array<number>(controls.length).fill(0);
+
       for (let step = 1; step <= steps; step++) {
         const stepCtrl: Float64Array = data.ctrl;
         if (sequence?.length) {
@@ -554,25 +884,71 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
           if (next) {
             const startT = previous?.timeS ?? 0, u = (time - startT) / (next.timeS - startT);
             const blend = u * u * (3 - 2 * u);
-            for (let i = 0; i < stepCtrl.length; i++) stepCtrl[i] = (1 - blend) * from[i] + blend * next.controls[i];
+            for (let i = 0; i < stepCtrl.length; i++) {
+              baseStepControls[i] = (1 - blend) * from[i] + blend * next.controls[i];
+            }
           } else {
-            stepCtrl.set(from);
+            for (let i = 0; i < stepCtrl.length; i++) baseStepControls[i] = from[i] ?? 0;
           }
-        } else stepCtrl.set(controls);
-        applyMotorCouplingsAndPerturb(data);
+        } else {
+          for (let i = 0; i < stepCtrl.length; i++) baseStepControls[i] = controls[i] ?? 0;
+        }
+
+        if (hasWiring && controlWiring) {
+          const obs = computeObservation(data, runInitialRootZ);
+          const stepped = stepControlWiring(
+            runWiringPid,
+            controlWiring,
+            obs,
+            effectiveCaps,
+            baseStepControls,
+            actuatorRanges,
+            dt,
+          );
+          stepCtrl.set(stepped.controls);
+          latestTelemetry = stepped.telemetry;
+        } else {
+          stepCtrl.set(baseStepControls);
+        }
+
+        const preSnap = runEnergy ? readEnergySnapshot(runEnergy) : undefined;
+        applyEnergyControlScales(data, preSnap);
+        const { coupledPumpThrustN, coupledAeroThrustN } = applyMotorCouplingsAndPerturb(
+          data,
+          undefined,
+          preSnap ? preSnap.effectiveThrustScale : 1,
+          preSnap ? preSnap.effectiveTorqueScale : 1,
+        );
         mj.mj_step(model, data);
+        const postSnap = advanceEnergyFromData(data, runEnergy, coupledPumpThrustN, coupledAeroThrustN);
+
         if (step % stride === 0 || step === steps) {
           if (Math.abs(data.time - step * dt) > 1e-7) throw new Error("MuJoCo 因数值异常复位，请检查模型或控制输入。");
-          samples.push(readSample(data, point, reference, true));
+          samples.push(
+            readSample(data, point, reference, true, {
+              energy: postSnap,
+              baseAltM: runInitialRootZ,
+              controlTelemetry: latestTelemetry,
+            }),
+          );
         }
       }
       return samples;
-    } finally { data.delete(); }
+    } finally {
+      restoreTankWetMasses();
+      data.delete();
+    }
   }
 
   // Persistent interactive in-the-loop state
   let liveData: MjData | null = null;
+  let liveInitialRootZ = defaultInitialRootZ;
   const pidState = { altIntegral: 0, speedIntegral: 0 };
+  const liveWiringPid = createPidRuntimeState();
+  const liveEnergy: EnergyRuntimeState | null = decodedEnergyTopology
+    ? createEnergyRuntimeState(decodedEnergyTopology)
+    : null;
+  let liveControlTelemetry: readonly LoopLiveTelemetry[] | undefined;
 
   function liveReset({ pointId, referencePointId, keyframe }: ImportedLiveResetOptions): ImportedSample {
     const point = targets.find((p) => p.id === pointId) ?? targets[0]!;
@@ -580,9 +956,16 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     if (!liveData) liveData = new mj.MjData(model);
     resetData(liveData, keyframe);
     mj.mj_forward(model, liveData);
+    liveInitialRootZ = readRootZ(liveData);
     pidState.altIntegral = 0;
     pidState.speedIntegral = 0;
-    return readSample(liveData, point, reference, true);
+    resetPidRuntimeState(liveWiringPid);
+    liveControlTelemetry = undefined;
+    const freshEnergy = liveEnergy ? resetEnergyRuntimeState(liveEnergy) : undefined;
+    return readSample(liveData, point, reference, true, {
+      energy: freshEnergy,
+      baseAltM: liveInitialRootZ,
+    });
   }
 
   function liveStep({
@@ -592,6 +975,8 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
     referencePointId,
     perturbForceWorldN,
     stabilizer,
+    controlWiring,
+    sensorCapabilities,
   }: ImportedLiveStepOptions): ImportedSample {
     const point = targets.find((p) => p.id === pointId) ?? targets[0]!;
     const reference = referencePointId === undefined ? undefined : targets.find((p) => p.id === referencePointId);
@@ -599,20 +984,88 @@ export function createImportedPhysics(mj: MainModule, model: MjModel) {
       liveData = new mj.MjData(model);
       resetData(liveData);
       mj.mj_forward(model, liveData);
+      liveInitialRootZ = readRootZ(liveData);
+      if (liveEnergy) resetEnergyRuntimeState(liveEnergy);
+      resetPidRuntimeState(liveWiringPid);
     }
     const nSteps = Math.max(1, Math.min(200, Math.round(steps)));
+    const hasWiring = Boolean(controlWiring && controlWiring.loops.length > 0);
+    const effectiveCaps = sensorCapabilities ?? defaultSensorCapabilities;
+    let latestEnergy = liveEnergy ? readEnergySnapshot(liveEnergy) : undefined;
+
     for (let s = 0; s < nSteps; s++) {
-      applyClosedLoopStabilizer(liveData, controls, stabilizer, pidState);
-      applyMotorCouplingsAndPerturb(liveData, perturbForceWorldN);
+      if (hasWiring && controlWiring) {
+        if (controlWiring.enabled) {
+          const obs = computeObservation(liveData, liveInitialRootZ);
+          const stepped = stepControlWiring(
+            liveWiringPid,
+            controlWiring,
+            obs,
+            effectiveCaps,
+            controls,
+            actuatorRanges,
+            dt,
+          );
+          (liveData.ctrl as Float64Array).set(stepped.controls);
+          liveControlTelemetry = stepped.telemetry;
+        } else {
+          // Wiring loops exist in workbench but master switch is disabled: compute disabled telemetry & fall back to stabilizer/manual
+          const obs = computeObservation(liveData, liveInitialRootZ);
+          const stepped = stepControlWiring(
+            liveWiringPid,
+            controlWiring,
+            obs,
+            effectiveCaps,
+            controls,
+            actuatorRanges,
+            dt,
+          );
+          liveControlTelemetry = stepped.telemetry;
+          applyClosedLoopStabilizer(
+            liveData,
+            controls,
+            stabilizer,
+            pidState,
+            latestEnergy?.currentTotalMassDeltaKg ?? 0,
+          );
+        }
+      } else {
+        liveControlTelemetry = undefined;
+        applyClosedLoopStabilizer(
+          liveData,
+          controls,
+          stabilizer,
+          pidState,
+          latestEnergy?.currentTotalMassDeltaKg ?? 0,
+        );
+      }
+
+      applyEnergyControlScales(liveData, latestEnergy);
+      const { coupledPumpThrustN, coupledAeroThrustN } = applyMotorCouplingsAndPerturb(
+        liveData,
+        perturbForceWorldN,
+        latestEnergy ? latestEnergy.effectiveThrustScale : 1,
+        latestEnergy ? latestEnergy.effectiveTorqueScale : 1,
+      );
       mj.mj_step(model, liveData);
+      latestEnergy = advanceEnergyFromData(liveData, liveEnergy, coupledPumpThrustN, coupledAeroThrustN);
     }
-    return readSample(liveData, point, reference, true);
+    return readSample(liveData, point, reference, true, {
+      energy: latestEnergy,
+      baseAltM: liveInitialRootZ,
+      controlTelemetry: liveControlTelemetry,
+    });
   }
 
   function dispose() {
+    restoreTankWetMasses();
     if (liveData) {
       liveData.delete();
       liveData = null;
+    }
+    if (constScratchData) {
+      constScratchData.delete();
+      constScratchData = null;
     }
   }
 
