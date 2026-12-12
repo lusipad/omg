@@ -76,6 +76,11 @@ OMC_PACKAGES
 
 # 使用已由 apt 验证的发行版索引，额外的动态库也只解到 prefix。
 for dep in libblas3 libblas-dev liblapack3 liblapack-dev libgfortran5 libomniorb4-3t64 libomnithread4 zip; do
+  # 运行器已提供 zip 时，避免按镜像中的旧 APT 索引重复下载已下架的包。
+  if [[ "$dep" == zip ]] && command -v zip >/dev/null; then
+    echo "Using system zip: $(command -v zip)" >&2
+    continue
+  fi
   candidate=$(apt-cache policy "$dep" | awk '/Candidate:/ {print $2}')
   if [[ -z "$candidate" || "$candidate" = '(none)' ]]; then
     echo "Missing Ubuntu main/universe package index for $dep; refresh it with apt-get update." >&2
