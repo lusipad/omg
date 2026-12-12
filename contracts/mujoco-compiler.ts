@@ -684,8 +684,8 @@ function flattenAssemblyForPhysics(ws: TwinWorkspace, rootAssembly: MechanicalAs
   };
 }
 
-function inferEffectiveJointMode(
-  node: FlatCompiledNode,
+export function inferEffectiveJointMode(
+  node: Pick<FlatCompiledNode, "part" | "jointMode">,
   pkg?: DevicePackage,
 ): "actuated" | "passive" | "velocity" {
   if (node.jointMode) return node.jointMode;

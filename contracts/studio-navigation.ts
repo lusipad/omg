@@ -6,7 +6,7 @@ import { signalIdSchema } from "./twin-device";
 import { isPackageKey } from "./package-identity";
 import type { TwinWorkspace } from "./twin-simulation";
 
-export type StudioExampleKind = "wiring" | "servo" | "linear-assembly" | "factory" | "system" | "mechanism" | "so101" | "milo" | "physics";
+export type StudioExampleKind = "wiring" | "servo" | "linear-assembly" | "factory" | "system" | "mechanism" | "so101" | "milo" | "physics" | "motion-replay";
 export interface StudioExample {
   id: string;
   name: string;
@@ -28,6 +28,9 @@ export interface StudioExample {
 export const modelicaServoProjectPath = "modelica/servo-axis.twin.json";
 
 export const STUDIO_EXAMPLES: readonly StudioExample[] = [
+  { id: "plcopen-corner", kind: "motion-replay", name: "PLCopen 过拐角", category: "双轴运动规划",
+    description: "回放同一 30° 转角的 Buffered 与 BlendingHigh 指令轨迹，对照拐角偏移和路径速度。",
+    preview: "examples/previews/plcopen-corner.png", source: "https://github.com/lusipad/plcopen" },
   { id: "composable-milo-mill", kind: "mechanism", name: "拼装式三轴铣床（基本件·可动·爆炸图）", category: "基本件可动装配",
     description: "完全由 23 个标准化基本件（铝型材、带孔端板、L 角件、线性导轨滑块、耦合滚珠丝杠、电机与电主轴）拼装而成，支持多轴实时联动与层级三维爆炸视图。",
     preview: "examples/previews/milo.webp" },

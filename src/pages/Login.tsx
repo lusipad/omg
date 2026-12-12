@@ -1,7 +1,7 @@
 import { Link } from "react-router";
-import { Blocks } from "lucide-react";
+import { ArrowRight, ArrowUpRight, Cloud, Library, Monitor, Package, Workflow } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import "./Login.css";
 
 function getOAuthUrl() {
   const kimiAuthUrl = import.meta.env.VITE_KIMI_AUTH_URL;
@@ -20,34 +20,45 @@ function getOAuthUrl() {
 }
 
 export default function Login() {
+  const cloudAvailable = Boolean(import.meta.env.VITE_KIMI_AUTH_URL && import.meta.env.VITE_APP_ID);
   return (
-    <div className="flex min-h-screen items-center justify-center p-4">
-      <Card className="w-full max-w-sm">
-        <CardHeader className="space-y-1.5 text-center">
-          <div className="mx-auto flex size-10 items-center justify-center rounded-lg border border-primary/30 bg-primary/10 text-primary">
-            <Blocks className="size-5" />
+    <div className="entry">
+      <header>
+        <div className="studio-brand">
+          <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />构元
+          <span className="studio-brand-caption">工程平台</span>
+        </div>
+        {cloudAvailable ? (
+          <Button variant="outline" className="bg-black/30 px-4 text-[13px] backdrop-blur-md"
+            onClick={() => { window.location.href = getOAuthUrl(); }}>
+            <Cloud /> 使用 Kimi 登录云端项目
+          </Button>
+        ) : (
+          <span className="inline-flex items-center gap-2 text-[13px] text-muted-foreground" title="当前环境未配置云端登录">
+            <Monitor size={16} /> 本机模式
+          </span>
+        )}
+      </header>
+      <main className="page-enter">
+        <img className="entry__arm" src={`${import.meta.env.BASE_URL}studio/arm.webp`} alt="" fetchPriority="high" />
+        <div className="entry__content">
+          <p className="entry__label">机械造物与仿真</p>
+          <h1>从一个零件，<br />到一台机器<span>。</span></h1>
+          <p className="entry__intro">在浏览器里拼装机械结构，调节驱动参数。<br />运行仿真，用三维回放和曲线观察结果。</p>
+          <div className="entry__actions">
+            <Button asChild size="lg">
+              <Link to="/twin">进入本机造物台 <ArrowRight /></Link>
+            </Button>
+            <Button asChild variant="outline" size="lg">
+              <Link to="/twin?view=examples"><Library /> 浏览标准算例</Link>
+            </Button>
           </div>
-          <CardTitle className="text-base">构元 · 机械造物与仿真平台</CardTitle>
-          <CardDescription className="text-xs">
-            从零拼装机械结构，在浏览器中运行真实刚体与机电仿真。
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-2">
-          <Button asChild className="w-full" size="lg">
-            <Link to="/twin">直接进入本机造物台</Link>
-          </Button>
-          <Button
-            className="w-full"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              window.location.href = getOAuthUrl();
-            }}
-          >
-            使用 Kimi 账号登录（云端项目）
-          </Button>
-        </CardContent>
-      </Card>
+        </div>
+      </main>
+      <nav aria-label="专业工具">
+        <Link to="/twin?view=resources"><Package /> 器件与模型库 <ArrowUpRight /></Link>
+        <Link to="/twin?view=workbench"><Workflow /> 求解工作台 <ArrowUpRight /></Link>
+      </nav>
     </div>
   );
 }

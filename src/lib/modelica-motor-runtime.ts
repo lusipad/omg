@@ -39,9 +39,14 @@ export async function runMotorSamples(p: MotorAxisParameters, module: WebAssembl
   }, signal);
 }
 
+export async function runStandaloneMotorAxis(parameters: MotorAxisParameters, signal?: AbortSignal): Promise<MotorAxisResult> {
+  signal?.throwIfAborted();
+  const model = await loadModelicaModule("motor-axis.wasm", manifest, { id: library.assembly.id, version: library.version }, signal);
+  return runMotorSamples(parameters, model, signal);
+}
+
 export async function runMotorAxis(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string, axisId: string, targetMm?: number, signal?: AbortSignal) {
   signal?.throwIfAborted();
   const { parameters } = resolveMotorAxis(workspace, layout, resourceId, axisId, targetMm);
-  const model = await loadModelicaModule("motor-axis.wasm", manifest, { id: library.assembly.id, version: library.version }, signal);
-  return runMotorSamples(parameters, model, signal);
+  return runStandaloneMotorAxis(parameters, signal);
 }

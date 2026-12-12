@@ -4,34 +4,36 @@
 
 @layer base {
   :root {
-    --background: 150 10% 6%;
-    --foreground: 60 9% 92%;
-    --card: 150 8% 9%;
-    --card-foreground: 60 9% 92%;
-    --popover: 150 8% 10%;
-    --popover-foreground: 60 9% 92%;
-    --primary: 158 63% 61%;
-    --primary-foreground: 150 20% 7%;
-    --secondary: 150 6% 14%;
-    --secondary-foreground: 60 9% 90%;
-    --muted: 150 6% 13%;
-    --muted-foreground: 150 5% 61%;
-    --accent: 150 7% 16%;
-    --accent-foreground: 158 63% 67%;
-    --destructive: 3 72% 61%;
+    --background: 216 19% 5.3%;
+    --foreground: 216 20% 97%;
+    --card: 218 15% 10.2%;
+    --card-foreground: var(--foreground);
+    --popover: 218 13% 12%;
+    --popover-foreground: var(--foreground);
+    --primary: 18 100% 61%;
+    --primary-foreground: 20 30% 7%;
+    --secondary: 216 12% 17%;
+    --secondary-foreground: 216 12% 94%;
+    --muted: 218 13% 14%;
+    --muted-foreground: 216 9% 68%;
+    --accent: 216 12% 19%;
+    --accent-foreground: 21 100% 73%;
+    --destructive: 356 78% 63%;
     --destructive-foreground: 0 0% 100%;
-    --border: 150 6% 18%;
-    --input: 150 6% 21%;
-    --ring: 158 63% 61%;
-    --radius: 0.375rem;
-    --sidebar-background: 150 11% 7%;
-    --sidebar-foreground: 60 9% 88%;
-    --sidebar-primary: 158 63% 61%;
-    --sidebar-primary-foreground: 150 20% 7%;
-    --sidebar-accent: 150 7% 13%;
-    --sidebar-accent-foreground: 158 63% 67%;
-    --sidebar-border: 150 6% 16%;
-    --sidebar-ring: 158 63% 61%;
+    --border: 216 11% 19%;
+    --input: 216 10% 26%;
+    --ring: var(--primary);
+    --radius: 0.625rem;
+    --sidebar-background: 218 16% 7%;
+    --sidebar-foreground: var(--foreground);
+    --sidebar-primary: var(--primary);
+    --sidebar-primary-foreground: var(--primary-foreground);
+    --sidebar-accent: var(--accent);
+    --sidebar-accent-foreground: var(--accent-foreground);
+    --sidebar-border: var(--border);
+    --sidebar-ring: var(--ring);
+    --studio-edge: clamp(16px, 4vw, 64px);
+    --studio-width: 1360px;
   }
 
   * {
@@ -47,21 +49,23 @@
     @apply bg-background text-foreground antialiased;
     margin: 0;
     min-width: 320px;
-    font-family: Inter, "Noto Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+    font-family: Inter, "Segoe UI", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", system-ui, sans-serif;
     font-size: 14px;
     font-feature-settings: "tnum" 1, "cv05" 1;
   }
 
   button, input, textarea, select { font: inherit; }
   button, a { -webkit-tap-highlight-color: transparent; }
+  input[type="range"] { accent-color: hsl(var(--primary)); }
+  :disabled { cursor: not-allowed; }
   ::selection { background: hsl(var(--primary) / .25); color: hsl(var(--foreground)); }
   :focus-visible { outline: 2px solid hsl(var(--ring)); outline-offset: 2px; }
 }
 
 @layer components {
   .surface {
-    @apply rounded-md border bg-card;
-    box-shadow: 0 1px 0 rgb(255 255 255 / .025) inset;
+    @apply rounded-xl border bg-card;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / .025), 0 4px 14px #0000000a;
   }
 
   .surface-inset {
@@ -74,8 +78,7 @@
   }
 
   .display-title {
-    font-family: "Space Grotesk", Inter, "Noto Sans SC", system-ui, sans-serif;
-    letter-spacing: -.035em;
+    letter-spacing: -.025em;
   }
 
   .mono {
@@ -115,15 +118,146 @@
   }
 
   .engineering-grid {
-    background-color: #0b100e;
+    background-color: #101318;
     background-image:
-      linear-gradient(rgb(112 147 130 / .055) 1px, transparent 1px),
-      linear-gradient(90deg, rgb(112 147 130 / .055) 1px, transparent 1px);
+      linear-gradient(rgb(144 165 199 / .065) 1px, transparent 1px),
+      linear-gradient(90deg, rgb(144 165 199 / .065) 1px, transparent 1px);
     background-size: 24px 24px;
+  }
+
+  .studio-loading {
+    @apply flex min-h-dvh flex-col items-center justify-center gap-4 text-sm text-muted-foreground;
+  }
+  .studio-loading::before {
+    content: "";
+    width: 40px;
+    height: 42px;
+    background: url("/favicon.svg") center / contain no-repeat;
+  }
+  .studio-brand {
+    display: inline-flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: 10px;
+    font-size: 21px;
+    line-height: 1.2;
+    font-weight: 700;
+    letter-spacing: .03em;
+    color: hsl(var(--foreground));
+    white-space: nowrap;
+  }
+  .studio-brand img { width: 32px; height: 34px; }
+  .studio-brand-caption {
+    margin-left: 4px;
+    padding-left: 14px;
+    border-left: 1px solid hsl(var(--input));
+    color: hsl(var(--muted-foreground));
+    font-size: 14px;
+    font-weight: 500;
+    letter-spacing: .02em;
+  }
+  .studio-masthead {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+    flex: none;
+    padding-inline: max(var(--studio-edge), calc((100% - var(--studio-width)) / 2));
+    min-height: 72px;
+    border-bottom: 1px solid hsl(var(--border));
+    background: #101216;
+  }
+  .studio-masthead > :last-child { justify-self: end; gap: 12px; }
+  .studio-stage-nav { display: flex; align-self: stretch; gap: clamp(12px, 2.4vw, 36px); }
+  .studio-stage-nav :is(button, a) {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 9px;
+    height: auto;
+    padding: 0 6px;
+    background: transparent;
+    box-shadow: none;
+    color: hsl(var(--muted-foreground));
+    font-size: 15px;
+    font-weight: 500;
+    transition: color .18s;
+    white-space: nowrap;
+  }
+  .studio-stage-nav :is(button, a) > svg { width: 17px; height: 17px; }
+  .studio-stage-nav :is(button, a):hover { background: transparent; color: white; }
+  .studio-stage-nav :is(button, a)[aria-current] { color: hsl(var(--primary)); font-weight: 600; }
+  .studio-stage-nav [aria-current]::after {
+    content: "";
+    position: absolute;
+    inset: auto 2px -1px;
+    height: 3px;
+    border-radius: 3px 3px 0 0;
+    background: currentColor;
+  }
+  .studio-masthead .studio-action {
+    min-height: 36px;
+    padding: 0 12px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #e0e3e8;
+  }
+  .studio-pro { --studio-width: 1440px; --studio-edge: 24px; }
+  .studio-pro .studio-masthead { min-height: 64px; }
+  .studio-pro .studio-stage-nav { gap: clamp(8px, 1.25vw, 24px); }
+  .studio-pro .studio-stage-nav a { font-size: 14px; }
+  @media (min-width: 961px) and (max-height: 820px) {
+    .studio-masthead { min-height: 62px; }
+  }
+  @media (max-width: 1150px) {
+    .studio-pro .studio-masthead { grid-template-columns: auto 1fr; padding-top: 10px; }
+    .studio-pro .studio-stage-nav { grid-row: 2; grid-column: 1 / -1; justify-content: center; }
+    .studio-pro .studio-stage-nav a { min-height: 46px; }
+    .studio-pro .studio-masthead > :last-child { grid-column: 2; grid-row: 1; }
+  }
+  @media (max-width: 900px) {
+    .studio-brand-caption { display: none; }
+    .studio-masthead { grid-template-columns: auto 1fr auto; }
+    .studio-stage-nav { justify-content: center; }
+    .studio-masthead > :last-child { gap: 6px; }
+  }
+  @media (max-width: 760px) {
+    .studio-brand { font-size: 18px; gap: 8px; }
+    .studio-brand img { width: 26px; height: 28px; }
+    .studio-masthead { grid-template-columns: auto 1fr; padding: 10px var(--studio-edge) 0; }
+    .studio-masthead > :last-child { grid-row: 1; grid-column: 2; }
+    .studio-masthead .studio-action { padding: 0 9px; gap: 5px; font-size: 12px; }
+    .studio-stage-nav, .studio-pro .studio-stage-nav { grid-column: 1 / -1; grid-row: 2; gap: 0; }
+    .studio-stage-nav button, .studio-pro .studio-stage-nav a { flex: 1; padding: 0; gap: 6px; min-height: 46px; font-size: 13px; }
+    .studio-stage-nav [aria-current]::after { inset-inline: 12%; }
+    .studio-pro { --studio-edge: 16px; }
+  }
+  @media (max-width: 430px) {
+    .studio-pro .studio-stage-nav a { font-size: 12px; }
+    .studio-pro .studio-stage-nav a > svg { display: none; }
+  }
+  @media (max-width: 360px) {
+    .studio-stage-nav button > svg { width: 14px; height: 14px; }
+    .studio-stage-nav button { gap: 4px; font-size: 12px; }
   }
 
   .scene-vignette {
     box-shadow: inset 0 0 100px rgb(0 0 0 / .35), inset 0 1px 0 rgb(255 255 255 / .035);
+  }
+  .part-callout::after {
+    content: "";
+    pointer-events: none;
+    position: absolute;
+    top: 100%;
+    left: var(--anchor);
+    width: 1px;
+    height: 46px;
+    background: hsl(var(--primary));
+    box-shadow: 0 0 2px #0006;
+  }
+  @media (min-width: 1024px) {
+    .simulation-view > figure { display: grid; grid-template-rows: minmax(260px, 1fr) auto; height: 100%; overflow-y: auto; }
+    .simulation-view .physics-canvas { height: 100%; }
   }
 
   .thin-scrollbar { scrollbar-width: thin; scrollbar-color: hsl(var(--muted-foreground) / .28) transparent; }

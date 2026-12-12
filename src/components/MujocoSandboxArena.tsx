@@ -43,9 +43,11 @@ import { loadImportedPhysics, type ImportedPhysics } from "@/lib/imported-physic
 import { EnergyTelemetryStrip } from "./EnergyTelemetryStrip";
 import PhysicsModelCard from "./PhysicsModelCard";
 import PhysicsScene from "./PhysicsScene";
+import RoverDriveTrial from "./RoverDriveTrial";
 import { SensorControlPanel } from "./SensorControlPanel";
 
 export interface MujocoSandboxArenaProps {
+  roverFocus?: boolean;
   currentWorkspace: TwinWorkspace;
   currentAssembly: MechanicalAssembly;
   onBackToBuild: () => void;
@@ -76,12 +78,16 @@ function fmtDisplacement(mm: number): string {
 }
 
 export default function MujocoSandboxArena({
+  roverFocus = false,
   currentWorkspace,
   currentAssembly,
   onBackToBuild,
   onOpenTemplates,
   onChangeBaseMobility,
 }: MujocoSandboxArenaProps) {
+  const [showFullArena, setShowFullArena] = useState(false);
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const focusedTrial = roverFocus && !showFullArena;
   const [arenaOverride, setArenaOverride] = useState<ArenaPresetId | null>(null);
   const [mobilityOverride, setMobilityOverride] = useState<"fixed" | "free" | null>(null);
   const [manualCtrls, setManualCtrls] = useState<number[] | null>(null);
@@ -120,7 +126,7 @@ export default function MujocoSandboxArena({
     [isEmpty, currentWorkspace, currentAssembly],
   );
 
-  const effectiveArena = arenaOverride ?? inferredDefaults.arena;
+  const effectiveArena = focusedTrial ? "flat_ramp" : arenaOverride ?? inferredDefaults.arena;
   const effectiveMobility = mobilityOverride ?? inferredDefaults.baseMobility;
 
   const displayAssembly = useMemo(
@@ -143,7 +149,7 @@ export default function MujocoSandboxArena({
       return {
         ok: true as const,
         empty: false as const,
-        key: `${effectiveArena}:${effectiveMobility}:${currentAssembly.id}:${currentAssembly.nodes.length}:${result.xml.length}:${result.stats.equalityCount}`,
+        key: focusedTrial ? result.xml : `${effectiveArena}:${effectiveMobility}:${currentAssembly.id}:${currentAssembly.nodes.length}:${result.xml.length}:${result.stats.equalityCount}`,
         result,
       };
     } catch (cause) {
@@ -154,7 +160,7 @@ export default function MujocoSandboxArena({
         error: cause instanceof Error ? cause.message : "装配尚未闭环，无法编译为 MuJoCo 物理模型。",
       };
     }
-  }, [isEmpty, currentWorkspace, currentAssembly, effectiveArena, effectiveMobility]);
+  }, [isEmpty, currentWorkspace, currentAssembly, effectiveArena, effectiveMobility, focusedTrial]);
 
   const sliderValues = useMemo(() => {
     if (!compilation.ok) return [];
@@ -259,6 +265,7 @@ export default function MujocoSandboxArena({
 
       setStatus("loading");
       setErrorMsg("");
+      if (focusedTrial) setSimState(null);
       try {
         const engine = await loadImportedPhysics(compilation.result.bundle, ac.signal);
         if (!alive) {
@@ -268,7 +275,7 @@ export default function MujocoSandboxArena({
         engineRef.current?.dispose();
         engineRef.current = engine;
         const runSettings = compilation.result.recommendedRun;
-        const samples = await engine.run(runSettings);
+        const samples = focusedTrial ? [] : await engine.run(runSettings);
         if (!alive) return;
         setSimState({
           key: compilation.key,
@@ -276,10 +283,10 @@ export default function MujocoSandboxArena({
           samples,
           runUsed: runSettings,
         });
-        setLiveTrail([samples[0]!]);
+        setLiveTrail(samples.slice(0, 1));
         setManualCtrls(null);
         setFrameIdx(0);
-        setPlaying(true);
+        setPlaying(!focusedTrial);
         setFocusToken((n) => n + 1);
         setStatus("ready");
       } catch (cause) {
@@ -295,7 +302,7 @@ export default function MujocoSandboxArena({
       engineRef.current?.dispose();
       engineRef.current = null;
     };
-  }, [compilation]);
+  }, [compilation, focusedTrial, loadAttempt]);
 
   // Batch playback timer
   const totalSamples = simState?.samples.length ?? 0;
@@ -433,22 +440,25 @@ export default function MujocoSandboxArena({
   }
 
   async function runWithSettings(nextSettings: ImportedRunSettings) {
-    if (!compilation.ok || !engineRef.current) return;
+    const engine = engineRef.current;
+    if (!compilation.ok || !engine) return;
     setControlMode("batch");
     setStatus("loading");
     setErrorMsg("");
     try {
-      const samples = await engineRef.current.run(nextSettings);
+      const samples = await engine.run(nextSettings);
+      if (engine !== engineRef.current) return;
       setSimState({
         key: compilation.key,
-        info: engineRef.current.info,
+        info: engine.info,
         samples,
         runUsed: nextSettings,
       });
       setFrameIdx(0);
-      setPlaying(true);
+      setPlaying(!focusedTrial || !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       setStatus("ready");
     } catch (cause) {
+      if (engine !== engineRef.current) return;
       setErrorMsg(cause instanceof Error ? cause.message : "物理步进求解失败。");
       setStatus("error");
     }
@@ -554,12 +564,31 @@ export default function MujocoSandboxArena({
     );
   }
 
+  if (focusedTrial) {
+    const trial = simState?.key === compilation.key ? simState : null;
+    return (
+      <RoverDriveTrial key={compilation.key} compiled={compilation.ok ? compilation.result : undefined}
+        model={trial?.info} samples={trial?.samples} lastRun={trial?.runUsed}
+        status={status} error={compilation.ok ? errorMsg : compilation.error}
+        frame={frameIdx} playing={playing} fixedBase={effectiveMobility === "fixed"}
+        onRun={runWithSettings} onRetry={() => setLoadAttempt((n) => n + 1)}
+        onTogglePlay={() => setPlaying((on) => !on)}
+        onSeek={(index) => { setPlaying(false); setFrameIdx(index); }}
+        onBack={onBackToBuild} onFullArena={() => setShowFullArena(true)} />
+    );
+  }
+
   return (
-    <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden max-md:grid-rows-[44dvh_auto_minmax(0,1fr)] md:grid-cols-[16.5rem_minmax(0,1fr)_16.5rem] xl:grid-cols-[18.5rem_minmax(0,1fr)_18.5rem]">
+    <>
+    {roverFocus && <button type="button" autoFocus className="inline-flex min-h-9 items-center gap-2 self-start px-2 text-sm text-primary" onClick={() => {
+      setControlMode("batch");
+      setShowFullArena(false);
+    }}><ArrowLeft className="size-4" /> 返回轮速试车</button>}
+    <div className="grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-y-auto md:grid-cols-2 lg:grid-cols-[16.5rem_minmax(0,1fr)_16.5rem] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden xl:grid-cols-[18.5rem_minmax(0,1fr)_18.5rem]">
       {/* Left Pane: Testbed Environment, Closed-Loop Autopilot & Motor Sliders */}
       <aside
         aria-label="试车控制台"
-        className="surface flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs max-md:row-start-2 md:col-start-1 md:row-start-1"
+        className="surface flex min-w-0 flex-col gap-3 p-3 text-xs lg:col-start-1 lg:row-start-1 lg:overflow-y-auto"
       >
         <div className="space-y-2">
           <div className="grid grid-cols-2 gap-1.5">
@@ -847,7 +876,7 @@ export default function MujocoSandboxArena({
       </aside>
 
       {/* Center Pane: Live MuJoCo WASM 3D Playback */}
-      <main className="surface relative flex min-h-0 min-w-0 flex-1 flex-col gap-2 overflow-hidden p-2.5 max-md:row-start-1 md:col-start-2 md:row-start-1">
+      <main className="surface relative row-start-1 flex min-w-0 flex-col gap-2 p-2.5 md:col-span-2 lg:col-span-1 lg:col-start-2 lg:overflow-hidden">
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="truncate text-sm font-semibold text-foreground">{currentAssembly.name} · MuJoCo 实时求解</h2>
@@ -857,10 +886,11 @@ export default function MujocoSandboxArena({
               </span>
             )}
           </div>
-          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+          <div className="flex flex-wrap items-center gap-1.5 max-[380px]:[&>button]:px-1 max-[380px]:[&>button]:gap-1 max-[380px]:[&>button]:text-[11px]">
             <Button
               size="sm"
               variant={showContacts ? "secondary" : "outline"}
+              aria-pressed={showContacts}
               className="h-7 px-2 text-xs"
               onClick={() => setShowContacts((v) => !v)}
             >
@@ -928,6 +958,7 @@ export default function MujocoSandboxArena({
             topology={compilation.result.energyTopology}
             snapshot={activeEnergySnapshot}
             defaultExpanded={false}
+            className="max-lg:order-last"
           />
         )}
 
@@ -937,7 +968,7 @@ export default function MujocoSandboxArena({
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="simulation-view lg:min-h-0 lg:flex-1 lg:overflow-y-auto">
           {simState && activeSample ? (
             <PhysicsScene
               key={simState.key}
@@ -985,7 +1016,7 @@ export default function MujocoSandboxArena({
       {/* Right Pane: Hero Telemetry, Contact Force Cone, Physics Equations & MJCF Inspect */}
       <aside
         aria-label="实测表现与物理原理"
-        className="surface flex min-h-0 flex-col gap-3 overflow-y-auto p-3 text-xs max-md:row-start-3 md:col-start-3 md:row-start-1"
+        className="surface flex min-w-0 flex-col gap-3 p-3 text-xs lg:col-start-3 lg:row-start-1 lg:overflow-y-auto"
       >
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-2">
@@ -1197,5 +1228,6 @@ export default function MujocoSandboxArena({
         </DialogContent>
       </Dialog>
     </div>
+    </>
   );
 }

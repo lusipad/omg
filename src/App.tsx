@@ -10,7 +10,7 @@ import ProjectWorkbench from "./pages/ProjectWorkbench"
 import ValidationCenter from "./pages/ValidationCenter"
 
 const TwinStudio = lazy(() => import("./pages/TwinStudio"));
-const studio = <Suspense fallback={<main className="p-6 text-muted-foreground">正在打开设备仿真工作台…</main>}><TwinStudio /></Suspense>;
+const studio = <Suspense fallback={<main role="status" className="studio-loading">正在打开构元工作台…</main>}><TwinStudio /></Suspense>;
 
 export default function App() {
   if (IS_PAGES) return studio;

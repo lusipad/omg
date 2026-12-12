@@ -1,0 +1,210 @@
+.focused-scroll { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+.focused-wrap {
+  width: min(var(--studio-width), 100% - 2 * var(--studio-edge));
+  margin: clamp(16px, 2.1vw, 32px) auto 32px;
+}
+
+.focused-bench {
+  --gutter: clamp(24px, 3vw, 44px);
+  display: grid;
+  grid-template-columns: minmax(0, 44fr) minmax(0, 56fr);
+  grid-template-areas: "intro scene" "controls scene" "actions scene" "details details";
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 16px;
+  background: hsl(var(--card));
+  box-shadow: inset 0 1px 0 #ffffff08, 0 16px 40px #0002;
+}
+.focused-bench__intro { grid-area: intro; padding: var(--gutter) var(--gutter) 0; }
+.focused-bench__kicker {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: hsl(var(--primary));
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: .06em;
+}
+.focused-bench__kicker::before {
+  content: "";
+  width: 16px;
+  height: 11px;
+  transform: skew(-24deg);
+  background: repeating-linear-gradient(90deg, currentColor 0 3px, transparent 3px 6px);
+}
+.focused-bench__kicker span { color: hsl(var(--muted-foreground)); }
+.focused-bench h2 {
+  margin: 14px 0 10px;
+  font-size: clamp(26px, 2.6vw, 40px);
+  font-weight: 650;
+  line-height: 1.25;
+  letter-spacing: -.035em;
+  text-wrap: balance;
+}
+.focused-bench h2:focus { outline: none; }
+.focused-bench__intro > p:last-child, .focused-bench__adjust p {
+  color: hsl(var(--muted-foreground));
+  line-height: 1.7;
+  text-wrap: balance;
+}
+.focused-bench__scene {
+  grid-area: scene;
+  position: relative;
+  min-width: 0;
+  min-height: clamp(440px, 37vw, 560px);
+  background: hsl(var(--background));
+  border-left: 1px solid hsl(var(--border));
+}
+.focused-bench__scene > div:first-child { position: absolute; inset: 0; min-height: 0; border: 0; border-radius: 0; }
+.focused-bench__explode {
+  position: absolute;
+  top: 18px;
+  right: 18px;
+  display: inline-flex;
+  min-height: 36px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  background: hsl(var(--card) / .95);
+  font-size: 12px;
+}
+.focused-bench__controls { grid-area: controls; padding: 26px var(--gutter) 0; }
+.focused-bench__heading, .focused-bench__adjust { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.focused-bench__heading { flex-wrap: wrap; gap: 4px 12px; }
+.focused-bench__heading h3 { font-size: 14px; font-weight: 600; }
+.focused-bench__heading span { color: hsl(var(--primary)); font-size: 13px; font-variant-numeric: tabular-nums; }
+.focused-bench__choices { display: grid; gap: 8px; margin-top: 12px; }
+.focused-bench__choices button, .focused-bench__switch, .focused-bench__explode {
+  border: 1px solid hsl(var(--input));
+  border-radius: 8px;
+  transition: background-color .15s, border-color .15s;
+}
+.focused-bench__choices button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 62px;
+  padding: 8px 4px;
+  background: hsl(var(--background) / .5);
+  font-size: 13px;
+  font-weight: 550;
+}
+.focused-bench__choices small { color: hsl(var(--muted-foreground)); font-size: 11px; font-weight: 400; line-height: 1.3; }
+.focused-bench__choices button:enabled:hover[aria-pressed="false"], .focused-bench__switch:hover, .focused-bench__explode:hover {
+  background-color: hsl(var(--accent));
+  border-color: hsl(var(--muted-foreground) / .7);
+}
+.focused-bench__choices button[aria-pressed="true"], .focused-bench__explode[aria-pressed="true"] {
+  border-color: hsl(var(--primary));
+  background: hsl(var(--primary) / .1);
+  color: hsl(var(--primary));
+}
+.focused-bench__choices button[aria-pressed="true"] small { color: hsl(var(--foreground) / .88); }
+.focused-bench__choices button:disabled { opacity: .5; }
+.focused-bench__adjust { margin-top: 18px; padding-top: 18px; border-top: 1px solid hsl(var(--border)); }
+.focused-bench__adjust strong { display: block; font-size: 14px; font-weight: 600; }
+.focused-bench__adjust p { margin-top: 4px; font-size: 13px; }
+.focused-bench__switch { flex: none; min-height: 38px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.focused-bench__actions { grid-area: actions; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 26px var(--gutter) var(--gutter); }
+.focused-bench__run { min-height: 44px; gap: 18px; }
+.focused-bench__link { min-height: 40px; color: hsl(var(--muted-foreground)); font-size: 13px; }
+.focused-bench__link:hover, .focused-bench__details summary:hover { color: hsl(var(--foreground)); }
+.focused-bench__details { grid-area: details; border-top: 1px solid hsl(var(--border)); background: hsl(var(--background) / .46); }
+.focused-bench__details summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 50px;
+  padding: 8px var(--gutter);
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  cursor: pointer;
+  list-style: none;
+  text-wrap: balance;
+}
+.focused-bench__details summary::-webkit-details-marker { display: none; }
+.focused-bench__details summary svg { flex: none; }
+.focused-bench__details summary svg:last-child { margin-left: auto; }
+.focused-bench__details[open] summary svg:last-child { transform: rotate(180deg); }
+.focused-bench__evidence {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  gap: 32px;
+  border-top: 1px solid hsl(var(--border));
+  padding: 18px var(--gutter) 24px;
+  color: hsl(var(--muted-foreground));
+  font-size: 13px;
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+.focused-bench__evidence dl > div { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px 12px; padding-block: 5px; border-bottom: 1px solid hsl(var(--border)); }
+.focused-bench__evidence dd { color: hsl(var(--foreground)); font-variant-numeric: tabular-nums; }
+.focused-bench__notes { display: block; }
+
+.focused-slider { display: block; appearance: none; cursor: pointer; width: 100%; height: 36px; margin: 0; background: transparent; }
+.focused-slider:disabled { opacity: .55; cursor: default; }
+.focused-slider::-webkit-slider-runnable-track {
+  height: 5px;
+  border-radius: 5px;
+  background: linear-gradient(to right, hsl(var(--primary)) var(--fill), hsl(var(--input)) var(--fill));
+}
+.focused-slider::-webkit-slider-thumb {
+  appearance: none;
+  width: 17px;
+  height: 17px;
+  margin-top: -6px;
+  border: 3px solid hsl(var(--primary));
+  border-radius: 50%;
+  background: white;
+  box-shadow: 0 0 0 4px hsl(var(--primary) / .14);
+}
+.focused-slider::-moz-range-track { height: 5px; border-radius: 5px; background: hsl(var(--input)); }
+.focused-slider::-moz-range-progress { height: 5px; background: hsl(var(--primary)); }
+.focused-slider::-moz-range-thumb { width: 11px; height: 11px; border: 3px solid hsl(var(--primary)); border-radius: 50%; background: white; }
+
+.focused-trial-wrap { margin-top: 12px; }
+.focused-trial { display: block; }
+.focused-trial__grid { display: grid; grid-template-columns: minmax(0, 44fr) minmax(0, 56fr); }
+.focused-trial__controls { display: flex; flex-direction: column; gap: 24px; padding: var(--gutter); }
+.focused-trial__controls h2 { font-size: clamp(24px, 2.4vw, 36px); }
+.focused-trial__controls h2 + p { text-wrap: balance; }
+.focused-trial__controls label span { white-space: nowrap; }
+.focused-trial__view { display: flex; min-width: 0; flex-direction: column; justify-content: center; gap: 16px; padding: 22px; border-left: 1px solid hsl(var(--border)); background: hsl(var(--background) / .65); }
+.focused-trial__view > .engineering-grid { flex: 1; }
+.focused-trial__view .focused-slider { height: 30px; }
+
+@media (max-width: 900px) {
+  .focused-bench {
+    --gutter: clamp(16px, 4.6vw, 28px);
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "intro" "scene" "controls" "actions" "details";
+  }
+  .focused-bench__intro { padding-block: var(--gutter) 14px; }
+  .focused-bench h2 { margin: 8px 0 6px; font-size: clamp(24px, 6.5vw, 34px); }
+  .focused-bench__intro > p:last-child { font-size: 13px; }
+  .focused-bench__scene { min-height: 0; height: clamp(180px, 57vw, 360px); border-block: 1px solid hsl(var(--border)); border-left: 0; }
+  .focused-bench__explode { top: 10px; right: 10px; min-height: 34px; padding: 0 10px; }
+  .focused-bench__controls { padding-top: 16px; }
+  .focused-bench__choices { gap: 5px; margin-top: 10px; }
+  .focused-bench__choices button { min-height: 52px; }
+  .focused-bench__adjust { margin-top: 12px; padding-top: 12px; }
+  .focused-bench__adjust p { font-size: 12px; }
+  .focused-bench__actions { padding-block: 16px; gap: 6px 14px; }
+  .focused-bench__run { padding: 0 16px; gap: 12px; }
+  .focused-bench__evidence { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .focused-trial-wrap { margin-top: 4px; }
+  .focused-trial__grid { grid-template-columns: minmax(0, 1fr); }
+  .focused-trial__controls { gap: 16px; }
+  .focused-trial__view { padding: 12px; border-left: 0; border-top: 1px solid hsl(var(--border)); }
+}
+@media (max-width: 560px) {
+  .focused-trial__chart text { font-size: 17px; }
+  .focused-trial__controls label span { font-size: 21px; }
+  .focused-bench__details summary { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .focused-trial__controls h2 + p strong { display: block; }
+}

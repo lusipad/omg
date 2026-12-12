@@ -1,5 +1,5 @@
 import { lazy, Suspense, useMemo, useState } from "react";
-import { ArrowLeft, Box, Cpu, Factory, FolderInput, Layers, LayoutGrid, Play, Plus, Upload, Workflow } from "lucide-react";
+import { ArrowLeft, ArrowRight, Box, Cpu, Factory, FolderInput, Layers, LayoutGrid, Play, Plus, Upload, Workflow } from "lucide-react";
 import { Link } from "react-router";
 import { getStudioExample, studioHref, type MotorAxisLocation, type StudioExampleKind, type StudioRoute, type StudioTarget, type StudioTargetOption } from "@contracts/studio-navigation";
 import { parseImportCatalog, type ModelRef } from "@contracts/import-catalog";
@@ -59,6 +59,8 @@ const editorNames: Record<string, string> = {
 const SOLVER_DOMAINS: readonly {
   id: SolverDomain;
   name: string;
+  cover: string;
+  compact: string;
   kernel: string;
   formats: string;
   summary: string;
@@ -68,9 +70,11 @@ const SOLVER_DOMAINS: readonly {
   {
     id: "modelica",
     name: "Modelica 机电闭环",
-    kernel: "OpenModelica WASM · 伺服/丝杠/限位同步核",
-    formats: "支持 .twin.json 闭环系统、LinuxCNC .ini/.hal 与示波器 CSV 实测对标",
-    summary: "针对真实机电进给与伺服系统进行连续时间方程求解，并与 24V 限位开关、DI 防抖滤波及实机录波波形联合校验。",
+    cover: "studio/pmsm.webp",
+    compact: "Modelica",
+    kernel: "OpenModelica WASM",
+    formats: "支持 .twin.json、LinuxCNC .ini / .hal 与示波器 CSV",
+    summary: "连接伺服电机、丝杠和限位开关，观察进给位置与转矩变化，再用示波器记录对照仿真曲线。",
     icon: Cpu,
     examples: [
       {
@@ -96,9 +100,11 @@ const SOLVER_DOMAINS: readonly {
   {
     id: "mujoco",
     name: "MuJoCo 多体物理",
-    kernel: "MuJoCo WASM · 刚体接触与三维机构核",
-    formats: "支持 MJCF .xml / .urdf / .zip 机器人包、.stl/.glb 网格与分层三维机构装配",
-    summary: "在浏览器独立线程内运行工业级刚体接触与动力学积分，或验证多分支可动机械装配与层级三维爆炸拆装关系。",
+    cover: "studio/arm.webp",
+    compact: "MuJoCo",
+    kernel: "MuJoCo WASM",
+    formats: "支持 MJCF .xml、.urdf、.zip 机器人包及 .stl / .glb 网格",
+    summary: "导入机器人模型或从零装配机构，逐个查看关节和安装位置，再运行仿真，观察运动轨迹与接触。",
     icon: Box,
     examples: [
       {
@@ -124,9 +130,11 @@ const SOLVER_DOMAINS: readonly {
   {
     id: "factory",
     name: "产线节拍与加工单元",
-    kernel: "离散物流节拍 · 三轴轮廓插补核",
-    formats: "支持多工位产线布局 JSON、电机轴配置与数控 .nc / G 代码加工程序",
-    summary: "面向工厂产线上下料节拍规划、加工单元多轴协同以及三轴立铣圆槽 G 代码指令/反馈轮廓误差分析。",
+    cover: "studio/mill.webp",
+    compact: "产线加工",
+    kernel: "离散事件与三轴轮廓插补",
+    formats: "支持产线布局 JSON、电机轴配置与 .nc / G 代码加工程序",
+    summary: "布置机床和搬运设备，安排上下料工序，回放每一批工件的加工过程，核对刀尖轨迹与轮廓误差。",
     icon: Factory,
     examples: [
       {
@@ -160,7 +168,8 @@ function domainForTarget(target?: StudioTarget): SolverDomain {
   return "modelica";
 }
 
-function domainForExampleKind(kind: StudioExampleKind): SolverDomain {
+function domainForExampleKind(kind: StudioExampleKind): SolverDomain | undefined {
+  if (kind === "motion-replay") return undefined;
   if (kind === "factory" || kind === "milo") return "factory";
   if (kind === "physics" || kind === "so101" || kind === "mechanism") return "mujoco";
   return "modelica";
@@ -230,9 +239,8 @@ export default function StudioRunArea({
 
   const targetDomain = domainForTarget(target);
   const activeOverride = domainChoice?.key === routeSignature ? domainChoice.domain : null;
-  const activeDomain: SolverDomain = isExample && example
-    ? domainForExampleKind(example.kind)
-    : activeOverride ?? (target ? targetDomain : "modelica");
+  const exampleDomain = example && domainForExampleKind(example.kind);
+  const activeDomain = exampleDomain ?? activeOverride ?? (target ? targetDomain : "modelica");
   const showLaunchpad = !isExample && !missing && (!target || (activeOverride !== null && activeOverride !== targetDomain));
   const domainItems = domainOptions[activeDomain];
   const domainMeta = SOLVER_DOMAINS.find((d) => d.id === activeDomain) ?? SOLVER_DOMAINS[0]!;
@@ -263,7 +271,7 @@ export default function StudioRunArea({
                 <h1 className="display-title break-words text-xl font-semibold sm:text-2xl">{example?.name ?? "算例预览"}</h1>
                 {example && (
                   <span className="rounded border border-primary/25 bg-primary/10 px-2 py-0.5 text-[11px] font-medium text-primary">
-                    {domainBadgeLabel(domainForExampleKind(example.kind))} · {example.category}
+                    {exampleDomain ? domainBadgeLabel(exampleDomain) + " · " : ""}{example.category}
                   </span>
                 )}
               </div>
@@ -273,7 +281,7 @@ export default function StudioRunArea({
       )}
 
       {route && !isExample && (
-        <div className="surface space-y-2.5 p-2.5 sm:p-3">
+        <div className={showLaunchpad ? "pt-1 sm:pt-3" : "surface space-y-2.5 p-2.5 sm:p-3"}>
           {/* Show full 3-card descriptive switcher only on launchpad; use compact single-row rail when object is active */}
           {!showLaunchpad && target ? (
             <div role="tablist" aria-label="三大求解引擎切换" className="flex flex-wrap items-center gap-1 rounded-md border bg-background/60 p-0.5">
@@ -306,7 +314,7 @@ export default function StudioRunArea({
               })}
             </div>
           ) : (
-            <div role="tablist" aria-label="三大求解引擎切换" className="grid gap-2 md:grid-cols-3">
+            <div role="tablist" aria-label="三大求解引擎切换" className="grid grid-cols-3 gap-1.5 sm:gap-3">
               {SOLVER_DOMAINS.map((engine) => {
                 const Icon = engine.icon;
                 const selected = activeDomain === engine.id;
@@ -318,28 +326,17 @@ export default function StudioRunArea({
                     role="tab"
                     aria-selected={selected}
                     onClick={() => handleSelectDomain(engine.id)}
-                    className={`flex items-start justify-between gap-2.5 rounded-md border p-2.5 text-left transition-colors ${
+                    aria-label={engine.name}
+                    className={`flex min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-1 py-3 text-center transition-colors sm:flex-row sm:gap-2 md:p-4 lg:justify-start lg:gap-3 lg:px-5 ${
                       selected
-                        ? "border-primary/60 bg-primary/10 shadow-sm"
-                        : "border-border/70 bg-background/50 hover:border-border hover:bg-muted/40"
+                        ? "border-primary/55 bg-primary/10 text-primary"
+                        : "bg-card text-muted-foreground hover:bg-accent hover:text-foreground"
                     }`}
                   >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <span className={`mt-0.5 rounded p-1.5 ${selected ? "bg-primary text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
-                        <Icon className="size-4" />
-                      </span>
-                      <div className="min-w-0">
-                        <p className={`text-xs font-semibold sm:text-sm ${selected ? "text-foreground" : "text-foreground/85"}`}>
-                          {engine.name}
-                        </p>
-                        <p className="mt-0.5 truncate text-[11px] text-muted-foreground">{engine.kernel}</p>
-                      </div>
-                    </div>
-                    <span className={`mono shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium ${
-                      count > 0 ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"
-                    }`}>
-                      {count > 0 ? `${count} 个对象` : "待创建"}
-                    </span>
+                    <Icon className="size-5 shrink-0" strokeWidth={1.7} />
+                    <span className="text-xs font-semibold sm:hidden">{engine.compact}</span>
+                    <span className="hidden font-semibold sm:block">{engine.name}</span>
+                    {count > 0 && <span className="mono rounded bg-background/60 px-1.5 text-xs lg:ml-auto">{count}</span>}
                   </button>
                 );
               })}
@@ -459,17 +456,21 @@ export default function StudioRunArea({
 
       {/* Solver-Specific Engine Launchpad */}
       {route && showLaunchpad && (
-        <div className="surface space-y-4 p-5">
-          <div className="flex flex-wrap items-start justify-between gap-3 border-b pb-3.5">
-            <div className="space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="rounded bg-primary/15 px-2 py-0.5 text-[11px] font-medium text-primary">{domainMeta.kernel}</span>
-              </div>
-              <h1 className="display-title text-lg font-semibold sm:text-xl">{domainMeta.name} · 引擎启动台</h1>
-              <p className="max-w-2xl text-xs leading-relaxed text-muted-foreground">{domainMeta.summary}</p>
-              <p className="text-[11px] text-muted-foreground/90">{domainMeta.formats}</p>
+        <div className="space-y-6 sm:space-y-8">
+          <div className="surface relative isolate overflow-hidden rounded-2xl p-5 pt-[41vw] md:p-8 lg:p-11">
+            <img src={import.meta.env.BASE_URL + domainMeta.cover} alt=""
+              className={`absolute right-0 top-0 -z-10 h-[47vw] w-full object-cover [mask-image:linear-gradient(black_50%,transparent)] md:h-full ${
+                activeDomain === "mujoco"
+                  ? "object-right-top md:w-auto md:max-w-[62%] md:object-right md:[mask-image:linear-gradient(90deg,transparent,black_48%)]"
+                  : "md:w-[58%] md:[mask-image:linear-gradient(90deg,transparent,black_55%)]"
+              }`} />
+            <div className="space-y-3 md:w-[55%] md:max-w-xl">
+              <p className="mono flex items-center gap-2 text-xs font-semibold tracking-wider text-primary"><domainMeta.icon className="size-4" />{domainMeta.kernel}</p>
+              <h1 className="display-title text-2xl font-semibold tracking-tight sm:text-3xl lg:text-4xl">{domainMeta.name}</h1>
+              <p className="text-balance text-sm leading-6 text-foreground/80 sm:text-[15px] sm:leading-7">{domainMeta.summary}</p>
+              <p className="text-xs leading-5 text-muted-foreground">{domainMeta.formats}</p>
             </div>
-            <div className="flex flex-wrap gap-2">
+            <div className="mt-6 flex flex-wrap gap-2 md:max-w-[60%] [&_[data-slot=button]]:h-10 [&_[data-slot=button]]:text-[13px] max-sm:[&_[data-slot=button]]:grow">
               {activeDomain === "modelica" && (
                 <>
                   <Button size="sm" onClick={() => { setDomainChoice(null); onNavigate({ view: "workbench", target: "system-new" }); }}>
@@ -506,27 +507,25 @@ export default function StudioRunArea({
             </div>
           </div>
 
-          <div className="space-y-2">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-medium text-muted-foreground">可直接试跑的本引擎标准算例：</span>
-              <Link to={studioHref({ view: "examples" })} className="text-primary hover:underline">查看全部 16 个标准算例 →</Link>
+          <div className="space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-lg font-semibold">试跑标准算例</h2>
+              <Link to={studioHref({ view: "examples" })} className="inline-flex items-center gap-1.5 text-[13px] text-muted-foreground hover:text-primary">查看全部标准算例 <ArrowRight className="size-4" /></Link>
             </div>
-            <div className={`grid gap-3 ${domainMeta.examples.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
+            <div className={`grid gap-4 ${domainMeta.examples.length === 2 ? "md:grid-cols-2" : "md:grid-cols-3"}`}>
               {domainMeta.examples.map((ex) => (
                 <Link
                   key={ex.id}
                   to={studioHref({ view: "workbench", exampleId: ex.id })}
-                  className="group flex flex-col justify-between gap-2 rounded-lg border bg-background/60 p-4 transition-colors hover:border-primary/50 hover:bg-accent/40"
+                  className="surface group flex flex-col justify-between gap-5 rounded-xl p-5 transition-colors hover:border-primary/50 hover:bg-accent/60 lg:p-6"
                 >
-                  <div className="space-y-1">
-                    <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                      {ex.tag}
-                    </span>
-                    <p className="text-sm font-semibold group-hover:text-primary">{ex.title}</p>
-                    <p className="text-xs leading-relaxed text-muted-foreground">{ex.desc}</p>
+                  <div className="space-y-2">
+                    <span className="text-xs font-medium text-primary">{ex.tag}</span>
+                    <h3 className="text-base font-semibold">{ex.title}</h3>
+                    <p className="text-[13px] leading-6 text-muted-foreground">{ex.desc}</p>
                   </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-primary">
-                    <Play className="size-3" />打开并运行算例 →
+                  <span className="inline-flex items-center gap-2 text-[13px] font-medium group-hover:text-primary">
+                    <Play className="size-3.5" />打开算例 <ArrowRight className="ml-auto size-4 text-muted-foreground group-hover:text-primary" />
                   </span>
                 </Link>
               ))}

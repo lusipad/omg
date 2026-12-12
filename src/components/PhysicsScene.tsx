@@ -36,10 +36,11 @@ function primitive(geom: Geometry["geoms"][number], extent: number) {
 
 function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometry: Geometry, title: string, worktable: boolean) {
   const scene = new THREE.Scene();
-  const background = 0x121d1b;
+  const background = 0x161a22;
   scene.background = new THREE.Color(background);
   scene.fog = new THREE.Fog(background, 1.4, 3.0);
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const canvas = renderer.domElement;
@@ -63,7 +64,7 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   controls.target.set(0.14, 0, 0.15);
   controls.update();
 
-  scene.add(new THREE.HemisphereLight(0xfffcf4, 0x6f827b, 1.35));
+  scene.add(new THREE.HemisphereLight(0xf5f7ff, 0x7184a4, 1.35));
   const key = new THREE.DirectionalLight(0xfff6e4, 1.95);
   key.position.set(0.5, -0.65, 1.2);
   key.castShadow = true;
@@ -73,7 +74,7 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   key.shadow.bias = -0.0002;
   key.shadow.normalBias = 0.00035;
   scene.add(key);
-  const rim = new THREE.DirectionalLight(0xc8eaff, 1.15);
+  const rim = new THREE.DirectionalLight(0xbddaff, 1.55);
   rim.position.set(-0.45, 0.7, 0.65);
   scene.add(rim);
   // Imported models supply their own floor, world placement and size.
@@ -90,8 +91,8 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
     key.shadow.normalBias = extent / 1500;
   }
 
-  const floor = worktable ? new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshStandardMaterial({ color: 0x23322e, roughness: 1 })) : null;
-  const grid = worktable ? new THREE.GridHelper(2, 40, 0x637970, 0x344b42) : null;
+  const floor = worktable ? new THREE.Mesh(new THREE.PlaneGeometry(6, 6), new THREE.MeshStandardMaterial({ color: 0x252c38, roughness: 1 })) : null;
+  const grid = worktable ? new THREE.GridHelper(2, 40, 0x677796, 0x3c475a) : null;
   if (floor && grid) {
     floor.position.z = -0.001;
     floor.receiveShadow = true;
@@ -359,11 +360,11 @@ function Projection({ trail, sample, side, unit, pointName, minimumSpan }: {
   return <figure className="min-w-0">
     <figcaption className="text-xs text-muted-foreground">{title} · {unit}</figcaption>
     <svg viewBox="0 0 300 163" role="img" aria-label={`${pointName}轨迹 ${title}投影`} className="mt-1 block w-full">
-      <rect x="41" y="13" width="250" height="130" fill="#101916" stroke="#42564d" />
-      <path d="M41 78H291 M166 13V143" fill="none" stroke="#2b3b33" strokeDasharray="3 4" />
+      <rect x="41" y="13" width="250" height="130" fill="#12161c" stroke="#475263" />
+      <path d="M41 78H291 M166 13V143" fill="none" stroke="#303a49" strokeDasharray="3 4" />
       <path d={chart.path} fill="none" stroke={trailColor} strokeWidth="2" />
       <circle cx={chart.x(sample.pointM[0])} cy={chart.y(sample.pointM[axis])} r="4" fill={tipColor} />
-      <g fill="#9cafa4" fontSize="10">
+      <g fill="#adb7c6" fontSize="10">
         <text x="36" y="20" textAnchor="end">{coordinate(chart.y1, unit)}</text>
         <text x="36" y="142" textAnchor="end">{coordinate(chart.y0, unit)}</text>
         <text x="41" y="158">{coordinate(chart.x0, unit)}</text>
@@ -419,8 +420,8 @@ export default function PhysicsScene({
   useEffect(() => { if (focus) view.current?.resetView(); }, [geometry, focus]);
 
   return <figure className="min-w-0 overflow-hidden rounded-md border bg-background">
-    <div className={unavailable ? "hidden" : "relative"}>
-      <div ref={mount} className="h-[320px] w-full sm:h-[385px] lg:h-[420px]" />
+    <div className={unavailable ? "hidden" : "relative min-h-0"}>
+      <div ref={mount} className="physics-canvas h-[320px] w-full sm:h-[385px] lg:h-[420px]" />
       <Button size="sm" variant="outline" className="absolute right-3 top-3 bg-background/90" onClick={() => view.current?.resetView()}><RotateCcw />复位视角</Button>
       <span className="pointer-events-none absolute bottom-2 left-3 rounded bg-background/75 px-2 py-1 text-[10px] text-muted-foreground">{worktable ? "Z 向上 · 地面每格 50 mm" : "世界坐标 · Z 向上"}</span>
     </div>

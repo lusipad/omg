@@ -20,6 +20,7 @@ const MechanismBench = lazy(() => import("./MechanicalAssemblyBench"));
 const SystemBench = lazy(() => import("./SystemTwinBench"));
 const Follower = lazy(() => import("./So101MotionBench"));
 const Mill = lazy(() => import("./MiloWorkbench"));
+const PlcopenCornerReplay = lazy(() => import("./PlcopenCornerReplay"));
 type ProjectProps = { workspace: TwinWorkspace; initialStructureId?: string; initialMotorResourceId?: string; initialMotorAxisId?: string; initialContourId?: string;
   onApply: (next: TwinWorkspace, target: StudioTarget, focus?: MotorAxisLocation, contour?: string) => void };
 type Confirmation = { project: TwinWorkspace; sample: TwinWorkspace; next: TwinWorkspace; description: string };
@@ -149,5 +150,6 @@ function ExampleSession({ kind, download, workspace, initialStructureId, initial
 
 export default function StudioExampleBench({ example, ...project }: ProjectProps & { example: StudioExample }) {
   if (example.kind === "physics") return null;
+  if (example.kind === "motion-replay") return <PlcopenCornerReplay />;
   return <ExampleSession key={JSON.stringify([example.id, project.initialStructureId, project.initialMotorResourceId, project.initialMotorAxisId, project.initialContourId])} kind={example.kind} download={example.download} {...project} />;
 }

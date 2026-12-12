@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { nanoid } from "nanoid";
-import { ArrowLeft, Blocks, ChevronDown, CircuitBoard, Download, FilePlus2, FolderOpen, Github, LayoutGrid, Package, Upload, Workflow } from "lucide-react";
+import { ArrowLeft, Blocks, ChevronDown, Download, FilePlus2, FolderOpen, Github, LayoutGrid, Package, Upload, Workflow } from "lucide-react";
 import { IS_PAGES } from "@/const";
 import { hasFeedRole, hasServoRole } from "@contracts/device-model-binding";
 import { packageKey, type DevicePackage } from "@contracts/twin-device";
@@ -477,17 +477,14 @@ export default function TwinStudio() {
     (workspace.factories?.length ?? 0);
 
   return (
-    <ImportStartContext.Provider value={intake.events}><CncProgramImportContext.Provider value={setCncReceiver}><div className={showSandbox ? "flex h-[100dvh] flex-col overflow-hidden bg-background" : "min-h-screen bg-background"}>
-      {!showSandbox && <header className="sticky top-0 z-20 border-b bg-card/90 backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2 sm:px-6">
-          <div className="flex shrink-0 items-center gap-2">
-            <CircuitBoard className="size-5 text-primary" strokeWidth={1.8} />
-            <span className="text-sm font-semibold tracking-wide sm:text-base">构元</span>
-            <span className="hidden rounded border border-primary/25 bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary sm:inline-block">
-              多求解器工程台
-            </span>
+    <ImportStartContext.Provider value={intake.events}><CncProgramImportContext.Provider value={setCncReceiver}><div className={showSandbox ? "flex h-[100dvh] flex-col overflow-hidden bg-background" : "studio-pro min-h-screen bg-background"}>
+      {!showSandbox && <header className="studio-masthead sticky top-0 z-20">
+          <div className="studio-brand">
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
+            构元
+            <span className="studio-brand-caption">多求解器工程台</span>
           </div>
-          <nav aria-label="工作台主导航" className="order-last flex w-full min-w-0 items-center gap-1 rounded-md border bg-background/70 p-0.5 lg:order-none lg:w-auto">
+          <nav aria-label="工作台主导航" className="studio-stage-nav">
             {destinations.map(({ route: destination, label, icon: Icon }) => {
               const active = route.view === destination.view;
               const badge = destination.view === "resources"
@@ -500,14 +497,11 @@ export default function TwinStudio() {
                   key={destination.view}
                   to={studioHref(destination.view === "workbench" && remembered ? { view: "workbench", target: remembered } : destination)}
                   aria-current={active ? "page" : undefined}
-                  className={`inline-flex min-w-0 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded px-2 py-1.5 text-xs font-medium transition-colors sm:flex-none sm:px-3 ${
-                    active ? "bg-primary text-primary-foreground shadow-sm" : "text-muted-foreground hover:bg-muted/70 hover:text-foreground"
-                  }`}
                 >
                   <Icon className="size-3.5 shrink-0" />
                   <span>{label}</span>
                   {badge !== undefined && (
-                    <span className={`mono rounded px-1 text-[10px] ${active ? "bg-background/20 text-primary-foreground" : "bg-muted text-muted-foreground"}`}>
+                    <span className="mono rounded bg-muted px-1 text-[11px]">
                       {badge}
                     </span>
                   )}
@@ -515,11 +509,11 @@ export default function TwinStudio() {
               );
             })}
           </nav>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5">
-            <Button size="sm" variant="secondary" className="h-8 gap-1.5 px-2.5 text-xs" asChild>
-              <Link to={studioHref({ view: "sandbox" })}><Blocks className="size-3.5" />返回造物台</Link>
+          <div className="flex items-center">
+            <Button size="sm" variant="ghost" className="gap-1.5 px-2 text-xs max-sm:px-1" asChild>
+              <Link to={studioHref({ view: "sandbox" })} aria-label="返回造物台" title="返回造物台"><Blocks className="size-3.5" /><span className="max-[360px]:sr-only">返回造物台</span></Link>
             </Button>
-            {!browsingResources && <Button size="sm" variant="outline" className="h-8 gap-1.5 px-2.5 text-xs" onClick={() => importInput.current?.click()}><Upload className="size-3.5" />导入文件</Button>}
+            {!browsingResources && <Button size="sm" variant="outline" aria-label="导入文件" title="导入文件" className="gap-1.5 px-2.5 text-xs max-sm:hidden" onClick={() => importInput.current?.click()}><Upload className="size-3.5" />导入文件</Button>}
             <DropdownMenu>
               <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-8 gap-1 px-2.5 text-xs"><FolderOpen className="size-3.5" />工程文件<ChevronDown className="size-3.5" /></Button></DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -539,11 +533,10 @@ export default function TwinStudio() {
               if (files.length) importFiles(files);
             }} />
           </div>
-        </div>
       </header>}
-      <main className={showSandbox ? "page-enter flex min-h-0 flex-1 flex-col overflow-hidden p-2 sm:p-2.5" : "page-enter mx-auto max-w-[1440px] space-y-3.5 px-4 pb-10 pt-4 sm:px-6"}>
+      <main className={showSandbox ? "page-enter flex min-h-0 flex-1 flex-col overflow-hidden" : "page-enter mx-auto max-w-[1488px] space-y-4 px-4 pb-10 pt-6 sm:px-6"}>
         {showSandbox && (
-          <Suspense fallback={<p role="status" className="p-6 text-sm text-muted-foreground">正在加载构元积木工坊…</p>}>
+          <Suspense fallback={<p role="status" className="studio-loading">正在加载机械造物台…</p>}>
             <SandboxBuilderStudio
               workspace={workspace}
               initialChallengeId={route.view === "sandbox" ? route.level : undefined}

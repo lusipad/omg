@@ -62,71 +62,72 @@ function ImportEntry({
     if (selected.length) onImportFiles(selected);
   }
 
-  return <section className="surface min-w-0 space-y-3 p-4" aria-label="统一导入入口">
-    <div className="flex flex-wrap items-center justify-between gap-2.5 border-b pb-2.5">
-      <div className="flex items-center gap-2">
-        <FolderInput className="size-4 text-primary" />
-        <h2 className="text-sm font-semibold sm:text-base">导入工程、多体模型与器件资料</h2>
+  return <section className="surface min-w-0 space-y-4 rounded-2xl p-4 sm:p-6" aria-label="统一导入入口">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex items-center gap-2.5">
+        <FolderInput className="size-5 text-primary" />
+        <h2 className="text-base font-semibold sm:text-lg">导入资源</h2>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
-        <div role="tablist" aria-label="导入方式切换" className="flex flex-wrap gap-1 rounded-md border bg-background/60 p-0.5">
-          <Button
-            size="sm"
-            type="button"
-            role="tab"
-            className="h-7 px-2.5 text-xs"
-            aria-selected={intakeTab === "files" && !collapsed}
-            variant={intakeTab === "files" && !collapsed ? "secondary" : "ghost"}
-            onClick={() => { setCollapsed(false); setIntakeTab("files"); }}
-          >
-            <FileUp className="size-3.5" />
-            工程包与多体模型文件
-          </Button>
-          <Button
-            size="sm"
-            type="button"
-            role="tab"
-            className="h-7 px-2.5 text-xs"
-            aria-selected={intakeTab === "material" && !collapsed}
-            variant={intakeTab === "material" && !collapsed ? "secondary" : "ghost"}
-            onClick={() => { setCollapsed(false); setIntakeTab("material"); }}
-          >
-            <FileSpreadsheet className="size-3.5" />
-            BOM 物料表与规格手册
-          </Button>
-        </div>
+      <div role="tablist" aria-label="导入方式切换" className="order-last flex w-full justify-between gap-1 rounded-lg border bg-background/60 p-1 sm:order-none sm:ml-auto sm:w-auto">
         <Button
           size="sm"
           type="button"
-          variant="ghost"
-          className="h-7 px-2 text-xs text-muted-foreground"
-          onClick={() => setCollapsed((v) => !v)}
+          role="tab"
+          className="h-9 flex-1 gap-1.5 px-2 text-xs aria-selected:text-primary sm:px-3 sm:text-[13px]"
+          aria-label="工程与模型（工程包与多体模型文件）"
+          aria-selected={intakeTab === "files" && !collapsed}
+          variant={intakeTab === "files" && !collapsed ? "secondary" : "ghost"}
+          onClick={() => { setCollapsed(false); setIntakeTab("files"); }}
         >
-          {collapsed ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
-          {collapsed ? "展开导入栏" : "收起"}
+          <FileUp className="size-3.5" />
+          工程与模型
+        </Button>
+        <Button
+          size="sm"
+          type="button"
+          role="tab"
+          className="h-9 flex-1 gap-1.5 px-2 text-xs aria-selected:text-primary sm:px-3 sm:text-[13px]"
+          aria-label="BOM 与手册（BOM 物料表与规格手册）"
+          aria-selected={intakeTab === "material" && !collapsed}
+          variant={intakeTab === "material" && !collapsed ? "secondary" : "ghost"}
+          onClick={() => { setCollapsed(false); setIntakeTab("material"); }}
+        >
+          <FileSpreadsheet className="size-3.5" />
+          BOM 与手册
         </Button>
       </div>
+      <Button
+        size="sm"
+        type="button"
+        variant="ghost"
+        className="h-9 px-2 text-xs text-muted-foreground"
+        aria-expanded={!collapsed}
+        onClick={() => setCollapsed((v) => !v)}
+      >
+        {collapsed ? <ChevronDown className="size-3.5" /> : <ChevronUp className="size-3.5" />}
+        {collapsed ? "展开导入栏" : "收起"}
+      </Button>
     </div>
 
     {!collapsed && intakeTab === "files" && (
-      <div className="space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          <div className="space-y-1 text-xs leading-5 text-muted-foreground">
-            <p>按对应求解器直接识别导入：自动解析端口、机械拓扑与模型哈希签名。</p>
-            <div className="flex flex-wrap gap-1.5 text-[11px]">
-              <span className="rounded bg-muted/60 px-1.5 py-0.5">Modelica: `.twin.json` / `.ini` / `.hal`</span>
-              <span className="rounded bg-muted/60 px-1.5 py-0.5">MuJoCo: `.xml` / `.urdf` / `.zip` / `.stl` / `.glb`</span>
-              <span className="rounded bg-muted/60 px-1.5 py-0.5">产线加工: `.nc` / `.gcode`</span>
+      <div className="space-y-4">
+        <div className="engineering-grid grid items-center gap-5 rounded-xl border px-3 py-5 sm:px-8 sm:py-8 lg:grid-cols-[1fr_auto]">
+          <div className="space-y-4">
+            <p className="text-sm leading-6 text-foreground/90">选择本地模型或粘贴资料，核对识别结果后再导入工程。</p>
+            <div className="flex flex-wrap items-center gap-2 [&_button]:h-10 [&_button]:text-[13px] max-sm:[&_button]:grow">
+              <Button size="sm" onClick={() => files.current?.click()}><FileUp />选择文件</Button>
+              <Button size="sm" variant="outline" onClick={() => directory.current?.click()}><FolderOpen />选择文件夹</Button>
+              <Button size="sm" variant="outline" aria-expanded={pasteOpen} aria-controls={pasteId} onClick={() => {
+                if (!pasteOpen && (name || source)) setMetadataOpen(true);
+                setPasteOpen(!pasteOpen);
+              }}><ClipboardPaste />{pasteOpen ? "收起文本框" : "粘贴链接或文本"}</Button>
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={() => files.current?.click()}><FileUp />选择文件</Button>
-            <Button size="sm" variant="outline" onClick={() => directory.current?.click()}><FolderOpen />选择文件夹</Button>
-            <Button size="sm" variant="outline" aria-expanded={pasteOpen} aria-controls={pasteId} onClick={() => {
-              if (!pasteOpen && (name || source)) setMetadataOpen(true);
-              setPasteOpen(!pasteOpen);
-            }}><ClipboardPaste />{pasteOpen ? "收起文本框" : "粘贴链接或文本"}</Button>
-          </div>
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-t pt-4 text-xs leading-5 text-muted-foreground lg:border-l lg:border-t-0 lg:pl-8 lg:pt-0 [&_dd]:font-mono [&_dt]:text-foreground/90">
+            <dt>Modelica</dt><dd>.twin.json .ini .hal</dd>
+            <dt>MuJoCo</dt><dd>.xml .urdf .zip .stl .glb</dd>
+            <dt>产线加工</dt><dd>.nc .gcode</dd>
+          </dl>
         </div>
         <input ref={files} className="hidden" type="file" multiple accept={WORKBENCH_FILE_ACCEPT} aria-label="统一选择导入文件" onChange={select} />
         <input ref={directory} className="hidden" type="file" multiple {...{ webkitdirectory: "" }} aria-label="统一选择导入目录" onChange={select} />
@@ -439,26 +440,25 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
     }
   }
 
-  return <section className="min-w-0 space-y-3.5" aria-label="设备与资料">
+  return <section className="min-w-0 space-y-5 py-2 sm:space-y-6 sm:py-4" aria-label="设备与资料">
     <header className="flex flex-wrap items-center justify-between gap-3">
       <div>
-        <h1 className="display-title text-xl font-semibold tracking-tight sm:text-2xl">器件与模型库</h1>
-        <p className="mt-0.5 text-xs text-muted-foreground">统一管理设备参数包、MuJoCo 多体模型、BOM 清单与多求解器工程对象</p>
+        <h1 className="display-title text-2xl font-semibold tracking-tight sm:text-3xl">器件与模型库</h1>
       </div>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2 [&_button]:h-10 [&_button]:text-[13px]">
         <Button size="sm" variant="outline" onClick={() => setRegistryOpen(true)}><Cpu />模型注册表 ({registeredModels.length})</Button>
-        <Button size="sm" variant="secondary" onClick={onCreateDevice}><Plus />新建/提取单个器件</Button>
+        <Button size="sm" variant="secondary" aria-label="创建设备（新建/提取单个器件）" onClick={onCreateDevice}><Plus />创建设备</Button>
       </div>
     </header>
     <ImportEntry
       onImportFiles={onImportFiles}
       onImportText={onImportText}
     />
-    <section className="surface min-w-0 space-y-3 p-4" aria-label="工程资源清单">
+    <section className="surface min-w-0 space-y-4 rounded-2xl p-4 sm:p-6" aria-label="工程资源清单">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="flex flex-wrap items-center gap-2">
-          <h2 className="text-sm font-semibold sm:text-base">资源清单</h2>
-          <div role="tablist" aria-label="资源分类筛选" className="flex flex-wrap items-center gap-1 rounded-md border bg-background/60 p-0.5">
+          <h2 className="text-base font-semibold sm:text-lg">资源清单</h2>
+          {resources.length > 0 && <div role="tablist" aria-label="资源分类筛选" className="flex flex-wrap items-center gap-1 rounded-md border bg-background/60 p-0.5">
             {filters.map(({ key, label }) => {
               const count = filterCounts[key];
               if (key !== "all" && filter !== key && count === 0) return null;
@@ -479,12 +479,12 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
                 </Button>
               );
             })}
-          </div>
+          </div>}
         </div>
         {resources.length > 0 && (
-          <label className="relative block min-w-0 flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-2.5 top-2 size-4 text-muted-foreground" />
-            <Input type="search" className="h-8 pl-8 text-xs" aria-label="搜索工程资源" placeholder={componentKeys.size ? "搜索设备型号、参数或子件…" : "搜索工程资源…"} value={query} onChange={(event) => setQuery(event.target.value)} />
+          <label className="relative block w-full sm:max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-3 size-4 text-muted-foreground" />
+            <Input type="search" className="h-10 bg-background/60 pl-10 text-sm" aria-label="搜索工程资源" placeholder={componentKeys.size ? "搜索设备型号、参数或子件…" : "搜索工程资源…"} value={query} onChange={(event) => setQuery(event.target.value)} />
           </label>
         )}
       </div>
@@ -493,22 +493,24 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
           setShowComponents(event.currentTarget.checked); setCursor({ filter, query, page: 0 });
         }} />显示随附子件（{componentKeys.size} 个修订）
       </label>}
-      {!resources.length ? <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-3.5">
-        <p className="text-xs text-muted-foreground">当前本机工程还没有导入资产。可从上方导入 `.twin.json` / `.xml` / `.urdf` / `.csv` 文件，或从三大求解器算例直接开始。</p>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" onClick={() => navigate(studioHref({ view: "workbench", exampleId: "closed-loop-feed-system" }))}><Play />体验 Modelica 闭环对标</Button>
+      {!resources.length ? <div className="flex flex-col items-center gap-3 border-t py-5 text-center sm:py-10">
+        <Package className="size-9 text-muted-foreground" strokeWidth={1.3} />
+        <p className="text-sm font-semibold">本机工程暂无资源</p>
+        <p className="text-[13px] leading-6 text-muted-foreground">导入后可在这里查看和使用器件、模型与物料。也可以先试跑一个算例。</p>
+        <div className="mt-2 flex flex-wrap justify-center gap-2 [&_button]:h-10 [&_button]:text-[13px] max-sm:[&_button]:w-full">
+          <Button size="sm" variant="outline" onClick={() => navigate(studioHref({ view: "workbench", exampleId: "closed-loop-feed-system" }))}><Play />体验 Modelica 闭环对标</Button>
           <Button size="sm" variant="outline" onClick={() => navigate(studioHref({ view: "workbench", exampleId: "ur5e" }))}><Play />体验 MuJoCo 机械臂</Button>
-          <Button size="sm" variant="outline" onClick={onBrowseExamples}><BookOpen />浏览标准算例库</Button>
+          <Button size="sm" variant="ghost" className="text-primary" onClick={onBrowseExamples}><BookOpen />浏览标准算例库</Button>
         </div>
       </div> : !rows.length ? <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
         <p className="text-xs text-muted-foreground">当前筛选下没有匹配的资源。</p>
         <Button variant="ghost" size="sm" onClick={() => { setQuery(""); setCursor({ filter: "all", query: "", page: 0 }); choose("all"); }}>显示全部</Button>
       </div> : <>
-        <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_13rem_13.5rem] gap-x-4 border-t pb-1 pt-2.5 text-[11px] font-medium text-muted-foreground sm:grid">
+        <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_14rem_13.5rem] gap-x-4 border-t pb-1 pt-2.5 text-xs font-medium text-muted-foreground md:grid">
           <span>资源名称与规格摘要</span><span>求解引擎 · 类别与状态</span><span className="text-right">操作</span>
         </div>
-        <ul aria-label="工程资源列表" className="divide-y border-t sm:border-t-0">
-        {rows.map((item) => <li key={item.id} className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-2 py-2.5 sm:grid-cols-[minmax(0,1fr)_13rem_13.5rem]">
+        <ul aria-label="工程资源列表" className="divide-y border-t md:border-t-0">
+        {rows.map((item) => <li key={item.id} className="grid min-w-0 grid-cols-1 items-center gap-x-4 gap-y-2.5 py-4 md:grid-cols-[minmax(0,1fr)_14rem_13.5rem]">
           <div className="min-w-0">
             <p className="break-words text-sm font-medium">{item.name}</p>
             <p className="mt-0.5 break-words text-xs text-muted-foreground">{item.detail}</p>
@@ -528,7 +530,7 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
               </span>
             )}
           </div>
-          <div className="col-span-2 flex flex-wrap gap-1.5 sm:col-auto sm:justify-end">{actions(item)}</div>
+          <div className="flex flex-wrap gap-1.5 md:justify-end max-md:[&_button]:h-9">{actions(item)}</div>
         </li>)}
         </ul>
       </>}

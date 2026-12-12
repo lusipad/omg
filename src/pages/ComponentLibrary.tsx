@@ -21,15 +21,39 @@ export default function ComponentLibrary() {
   return (
     <ProductLayout>
       <div className="page-enter mx-auto max-w-[1500px] px-4 py-7 sm:px-6 lg:px-8">
-        <PageHeader eyebrow="COMPONENT PROVENANCE / 部件溯源" title="参数必须能回到制造商资料" description="型号、资料标题、官方链接、样本版本与页码或章节共同组成一条部件修订记录。“来源已记录”不代表供应商已经确认，也不代表工程师已经复核。" />
+        <PageHeader eyebrow="Component provenance" title="部件与来源" description="按型号核对部件的样本版本、页码和官方原文。来源已记录的部件仍需供应商确认和工程师复核。" />
         <section className="surface overflow-hidden">
-          <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between"><div className="relative w-full sm:max-w-sm"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input className="pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索制造商、型号或部件类别" /></div><div className="mono text-[10px] text-muted-foreground">{filtered.length} / {components.data?.length ?? 0} COMPONENTS</div></div>
-          {components.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3, 4].map((row) => <div key={row} className="h-12 animate-pulse rounded bg-muted/50" />)}</div> : components.error ? <div className="p-8 text-center text-destructive">{components.error.message}</div> : filtered.length === 0 ? <div className="flex flex-col items-center px-6 py-16 text-center"><PackageSearch className="h-7 w-7 text-muted-foreground" strokeWidth={1.3} /><h3 className="mt-4 text-sm font-medium">{components.data?.length ? "没有匹配的部件" : "部件库等待首批官方资料"}</h3><p className="mt-2 max-w-md text-xs leading-6 text-muted-foreground">{components.data?.length ? "调整搜索关键词后再试。" : "系统不会用无来源的示例数值填充商业部件库。"}</p></div> : <div className="overflow-x-auto thin-scrollbar"><table className="data-table min-w-[850px]"><thead><tr><th>制造商 / 型号</th><th>类别</th><th>最新修订</th><th>样本版本</th><th>验证状态</th><th>来源</th></tr></thead><tbody>{filtered.map((component) => { const revision = [...component.revisions].sort((a, b) => b.id - a.id)[0]; return <tr key={component.id} className="cursor-pointer" onClick={() => setSelectedId(component.id)}><td><div className="text-[11px] text-muted-foreground">{component.manufacturer.name}</div><div className="mono mt-1 text-[13px] font-medium text-foreground">{component.model}</div></td><td>{categoryNames[component.category]}</td><td className="mono text-xs">{revision?.revisionLabel ?? "—"}</td><td className="text-xs text-muted-foreground">{revision?.sourceVersion || "资料未标明"}</td><td><StatusBadge status={revision?.verificationStatus ?? "pending"} /></td><td><Button variant="ghost" size="sm" className="gap-2"><FileText className="h-3.5 w-3.5" />查看记录</Button></td></tr>; })}</tbody></table></div>}
+          <div className="flex flex-col gap-3 border-b p-4 sm:flex-row sm:items-center sm:justify-between"><div className="relative w-full sm:max-w-sm"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" /><Input aria-label="搜索制造商、型号或部件类别" type="search" className="pl-9" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索制造商、型号或类别" /></div><span role="status" className="text-xs text-muted-foreground">{components.data ? `显示 ${filtered.length} / ${components.data.length} 个部件` : "—"}</span></div>
+          {components.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3, 4].map((row) => <div key={row} className="h-12 animate-pulse rounded bg-muted/50" />)}</div> : components.error ? <div className="p-8 text-center text-destructive">{components.error.message}</div> : filtered.length === 0 ? <div className="flex flex-col items-center px-6 py-16 text-center"><PackageSearch className="h-7 w-7 text-muted-foreground" strokeWidth={1.3} /><h3 className="mt-4 text-sm font-medium">{components.data?.length ? "没有匹配的部件" : "部件库等待首批官方资料"}</h3><p className="mt-2 max-w-md text-xs leading-6 text-muted-foreground">{components.data?.length ? "调整搜索关键词后再试。" : "系统不会用无来源的示例数值填充商业部件库。"}</p></div> : (
+            <div className="thin-scrollbar overflow-x-auto">
+              <table className="data-table max-md:block">
+                <thead className="max-md:sr-only"><tr><th>制造商 / 型号</th><th>类别</th><th>最新修订</th><th>样本版本</th><th>验证状态</th><th>来源</th></tr></thead>
+                <tbody className="max-md:block max-md:divide-y">
+                  {filtered.map((component) => {
+                    const revision = [...component.revisions].sort((a, b) => b.id - a.id)[0];
+                    return (
+                      <tr key={component.id} className="cursor-pointer max-md:grid max-md:grid-cols-2 max-md:items-center max-md:gap-2 max-md:p-4 max-md:[&>td]:border-0 max-md:[&>td]:p-0" onClick={() => setSelectedId(component.id)}>
+                        <td className="break-words">
+                          <div className="text-xs text-muted-foreground">{component.manufacturer.name}</div>
+                          <div className="mono mt-1 text-sm font-medium text-foreground">{component.model}</div>
+                        </td>
+                        <td className="text-muted-foreground max-md:text-right">{categoryNames[component.category]}</td>
+                        <td className="break-words"><span className="text-xs text-muted-foreground md:hidden">最新修订 </span><span className="mono">{revision?.revisionLabel ?? "—"}</span></td>
+                        <td className="break-words text-xs text-muted-foreground max-md:text-right"><span className="md:hidden">样本版本 </span>{revision?.sourceVersion || "资料未标明"}</td>
+                        <td><StatusBadge status={revision?.verificationStatus ?? "pending"} /></td>
+                        <td className="max-md:text-right"><Button variant="ghost" size="sm" className="gap-2 text-primary"><FileText className="size-3.5" />查看记录</Button></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
         </section>
       </div>
 
       <Dialog open={selectedId !== null} onOpenChange={(open) => !open && setSelectedId(null)}>
-        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[720px]">
+        <DialogContent className="max-h-[90vh] overflow-y-auto [overflow-wrap:anywhere] sm:max-w-[720px]">
           {selected && latestRevision && <>
             <DialogHeader><DialogTitle className="mono">{selected.manufacturer.name} · {selected.model}</DialogTitle><DialogDescription>{categoryNames[selected.category]} / {latestRevision.revisionLabel}</DialogDescription></DialogHeader>
             <div className="flex flex-wrap gap-2"><StatusBadge status={latestRevision.verificationStatus} /><span className="status-pill border-border bg-muted text-muted-foreground">{latestRevision.sourceVersion || "样本版本未标明"}</span></div>

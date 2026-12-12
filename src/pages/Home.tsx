@@ -1,6 +1,6 @@
 import { useMemo, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
-import { ArrowRight, Bot, CirclePlus, Factory, FolderKanban, GitCommitHorizontal, Layers3, SlidersHorizontal, Truck, WandSparkles } from "lucide-react";
+import { Link, useNavigate } from "react-router";
+import { ArrowRight, ArrowUpRight, Bot, Clock3, Factory, FolderKanban, GitCommitHorizontal, Layers3, SlidersHorizontal, Truck, WandSparkles } from "lucide-react";
 import { toast } from "sonner";
 import ProductLayout from "@/components/ProductLayout";
 import AutomationWizard from "@/components/AutomationWizard";
@@ -21,6 +21,10 @@ const templates = [
   { key: "arm" as const, name: "六轴机械臂", detail: "J1—J6 旋转关节", icon: Bot },
   { key: "mobile" as const, name: "差速移动平台", detail: "左右独立驱动轮", icon: Truck },
 ];
+
+const { checks } = RELEASE_MANIFEST;
+const passed = checks.filter((check) => check.status === "passed").length;
+const updatedAt = new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 
 function nextProjectCode() {
   const date = new Date();
@@ -61,18 +65,19 @@ export default function Home() {
 
   return (
     <ProductLayout>
-      <div className="page-enter mx-auto max-w-[1500px] px-4 py-7 sm:px-6 lg:px-8">
-        <PageHeader
-          eyebrow="PROJECT PORTFOLIO / 客户项目"
-          title="把设备需求，组织成可追溯的工程方案"
-          description="整机由模块实例组成；每次参数保存都会生成可重读的计算记录。项目快照冻结输入、规则版本与部件修订，便于试点复核。"
-          actions={
+      <div className="page-enter mx-auto max-w-[1500px] px-4 py-4 sm:p-6 lg:p-8">
+        <section className="relative isolate overflow-hidden rounded-2xl border bg-card p-5 sm:p-8 xl:p-10">
+          <img src={`${import.meta.env.BASE_URL}studio/pmsm.webp`} alt="" className="absolute inset-y-0 right-0 -z-20 h-full w-full object-cover object-center sm:w-2/3" />
+          <div className="absolute inset-0 -z-10 bg-gradient-to-r from-card via-card/90 to-card/60 sm:from-[34%] sm:via-card/80 sm:via-[54%] sm:to-transparent sm:to-[85%]" />
+          <div className="max-w-[30rem] sm:w-1/2">
+            <PageHeader eyebrow="Project workspace" title="客户项目"
+              description="选择设备并填写需求，自动配置模块、初算和筛选部件，冻结 V1 草案。每次保存都能追溯计算规则与部件修订。" />
             <div className="flex flex-wrap gap-2">
-              <Button variant="outline" className="gap-2" onClick={() => setOpen(true)}><SlidersHorizontal className="h-4 w-4" />高级模式</Button>
-              <Button className="gap-2" onClick={() => setAutoOpen(true)}><WandSparkles className="h-4 w-4" />自动生成方案</Button>
+              <Button className="h-10 max-sm:flex-1 max-sm:gap-1.5 max-sm:has-[>svg]:px-2" onClick={() => setAutoOpen(true)}><WandSparkles />自动生成方案</Button>
+              <Button variant="outline" className="h-10 bg-background/60 max-sm:gap-1.5 max-sm:has-[>svg]:px-2" onClick={() => setOpen(true)}><SlidersHorizontal />高级模式</Button>
             </div>
-          }
-        />
+          </div>
+        </section>
         <AutomationWizard open={autoOpen} onOpenChange={setAutoOpen} />
         <Dialog open={open} onOpenChange={setOpen}>
               <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-[620px]">
@@ -97,34 +102,85 @@ export default function Home() {
               </DialogContent>
         </Dialog>
 
-        <section className="mb-5 grid overflow-hidden rounded-md border border-primary/20 bg-primary/[.035] lg:grid-cols-[minmax(0,1fr)_360px]">
-          <div className="p-5 sm:p-6"><div className="flex items-center gap-2 text-xs font-medium text-primary"><WandSparkles className="h-4 w-4" />默认自动流程</div><h2 className="display-title mt-3 text-lg font-medium">选择设备 → 填少量需求 → 自动生成方案</h2><p className="mt-2 max-w-2xl text-xs leading-6 text-muted-foreground">自动创建整机组成、分配初始参数、保存逐步计算、初筛候选部件并冻结 V1 草案。你只需集中处理警告和待确认项。</p><Button className="mt-4 gap-2" onClick={() => setAutoOpen(true)}>开始自动配置<ArrowRight className="h-4 w-4" /></Button></div>
-          <div className="grid grid-cols-3 border-t border-primary/15 lg:border-l lg:border-t-0">{[{ n: "01", t: "选择设备" }, { n: "02", t: "填写需求" }, { n: "03", t: "生成草案" }].map((item) => <div key={item.n} className="flex flex-col items-center justify-center gap-2 border-r border-primary/10 py-5 last:border-r-0"><span className="mono text-xs text-primary">{item.n}</span><span className="text-[11px] text-muted-foreground">{item.t}</span></div>)}</div>
-        </section>
-
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <dl className="my-4 grid grid-cols-2 gap-y-5 py-2 sm:my-6 sm:grid-cols-4">
           {[
             { label: "客户项目", value: stats.projects, icon: FolderKanban, suffix: "个" },
-            { label: "组成模块实例", value: stats.modules, icon: Layers3, suffix: "个" },
-            { label: "等待工程复核", value: stats.review, icon: CirclePlus, suffix: "项" },
-            { label: "冻结版本快照", value: stats.versions, icon: GitCommitHorizontal, suffix: "份" },
-          ].map((item) => <div key={item.label} className="surface p-4 sm:p-5"><div className="flex items-center justify-between"><span className="eyebrow">{item.label}</span><item.icon className="h-4 w-4 text-muted-foreground" strokeWidth={1.5} /></div><div className="mt-5 flex items-end gap-2"><span className="metric-value">{projects.isLoading ? "—" : item.value}</span><span className="mb-0.5 text-[11px] text-muted-foreground">{item.suffix}</span></div></div>)}
-        </section>
+            { label: "模块实例", value: stats.modules, icon: Layers3, suffix: "个" },
+            { label: "待复核项目", value: stats.review, icon: Clock3, suffix: "项" },
+            { label: "冻结快照", value: stats.versions, icon: GitCommitHorizontal, suffix: "份" },
+          ].map((item) => (
+            <div key={item.label} className="px-3 even:border-l sm:border-l sm:px-6 sm:first:border-0 xl:px-10">
+              <dt className="flex items-center gap-2 text-xs text-muted-foreground"><item.icon className="size-4" />{item.label}</dt>
+              <dd className="mt-2 flex items-end gap-2">
+                <span className="metric-value">{projects.data ? item.value : "—"}</span>
+                <span className="text-xs text-muted-foreground">{item.suffix}</span>
+              </dd>
+            </div>
+          ))}
+        </dl>
 
-        <div className="mt-5 grid gap-5 xl:grid-cols-[minmax(0,1fr)_320px]">
+        <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_310px]">
           <section className="surface min-w-0 overflow-hidden">
-            <div className="flex items-center justify-between border-b px-5 py-4"><div><h2 className="text-sm font-medium">最近项目</h2><p className="mt-1 text-[11px] text-muted-foreground">按最近配置更新时间排序</p></div><span className="mono text-[10px] text-muted-foreground">{stats.projects.toString().padStart(2, "0")} PROJECTS</span></div>
+            <div className="flex items-center justify-between border-b px-5 py-4">
+              <h2 className="text-base font-semibold">最近项目</h2>
+              <span className="text-xs text-muted-foreground">按更新时间排序</span>
+            </div>
             {projects.isLoading ? <div className="space-y-3 p-5">{[1, 2, 3].map((row) => <div key={row} className="h-12 animate-pulse rounded bg-muted/60" />)}</div> : projects.error ? <div className="p-8 text-center text-sm text-destructive">{projects.error.message}</div> : stats.projects === 0 ? (
-              <div className="flex flex-col items-center px-6 py-16 text-center"><div className="rounded-md border bg-muted/40 p-3"><FolderKanban className="h-6 w-6 text-primary" strokeWidth={1.4} /></div><h3 className="mt-4 text-sm font-medium">从第一个真实需求开始</h3><p className="mt-2 max-w-sm text-xs leading-6 text-muted-foreground">选择设备并填写少量整机需求，其余组成、初算和候选 BOM 由系统自动生成。</p><Button className="mt-5 gap-2" onClick={() => setAutoOpen(true)}><WandSparkles className="h-4 w-4" />自动生成第一个方案</Button></div>
+              <div className="flex flex-col items-center px-6 py-12 text-center">
+                <FolderKanban className="size-7 text-primary" strokeWidth={1.5} />
+                <h3 className="mt-4 font-medium">还没有客户项目</h3>
+                <p className="mt-2 text-xs leading-6 text-muted-foreground">从三轴 CNC、六轴机械臂或差速移动平台开始。</p>
+                <Button variant="outline" className="mt-5" onClick={() => setAutoOpen(true)}>自动生成第一个方案<ArrowRight /></Button>
+              </div>
             ) : (
-              <><div className="divide-y md:hidden">{projects.data?.map((project) => <button key={project.id} className="block w-full p-4 text-left hover:bg-accent/35" onClick={() => navigate(`/projects/${project.id}`)}><div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-[13px] font-medium">{project.name}</div><div className="mono mt-1 text-[10px] text-muted-foreground">{project.code}</div></div><StatusBadge status={project.status} /></div><div className="mt-3 flex items-center justify-between text-[10px] text-muted-foreground"><span>{project.modules.length} 个模块 · {project.currentVersionNo ? `V${project.currentVersionNo}` : "未冻结"}</span><span className="flex items-center gap-1">打开<ArrowRight className="h-3 w-3" /></span></div></button>)}</div><div className="hidden overflow-x-auto thin-scrollbar md:block"><table className="data-table min-w-[700px]"><thead><tr><th>项目</th><th>应用</th><th>组成</th><th>版本</th><th>状态</th><th>更新时间</th><th><span className="sr-only">打开</span></th></tr></thead><tbody>{projects.data?.map((project) => <tr key={project.id} className="cursor-pointer" onClick={() => navigate(`/projects/${project.id}`)}><td><div className="font-medium text-foreground">{project.name}</div><div className="mono mt-1 text-[10px] text-muted-foreground">{project.code}</div></td><td className="text-muted-foreground">{templates.find((template) => template.key === project.applicationType)?.name ?? "自定义设备"}</td><td><span className="mono">{project.modules.length}</span><span className="ml-1 text-xs text-muted-foreground">模块</span></td><td className="mono text-muted-foreground">{project.currentVersionNo ? `V${project.currentVersionNo}` : "未冻结"}</td><td><StatusBadge status={project.status} /></td><td className="mono text-[11px] text-muted-foreground">{new Intl.DateTimeFormat("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).format(project.updatedAt)}</td><td><ArrowRight className="h-4 w-4 text-muted-foreground" /></td></tr>)}</tbody></table></div></>
+              <ul className="divide-y">
+                {projects.data?.map((project) => {
+                  const template = templates.find((item) => item.key === project.applicationType);
+                  const Icon = template?.icon ?? FolderKanban;
+                  return (
+                    <li key={project.id}>
+                      <Link to={`/projects/${project.id}`} className="group grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 px-4 py-4 hover:bg-accent/35 focus-visible:outline-offset-[-2px] md:grid-cols-[minmax(0,1fr)_9rem_6rem_6.5rem_1rem] md:px-5">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <span className="hidden size-10 shrink-0 place-items-center rounded-lg border bg-muted/50 text-muted-foreground group-hover:text-primary sm:grid"><Icon className="size-5" strokeWidth={1.5} /></span>
+                          <div className="min-w-0">
+                            <h3 className="truncate font-medium group-hover:text-primary">{project.name}</h3>
+                            <span className="mono mt-1 block truncate text-xs text-muted-foreground">{project.code}</span>
+                          </div>
+                        </div>
+                        <div className="text-xs text-muted-foreground">
+                          <span className="mb-1 hidden text-foreground md:block">{template?.name ?? "自定义设备"}</span>
+                          {project.modules.length} 个模块 · {project.currentVersionNo ? `V${project.currentVersionNo}` : "未冻结"}
+                        </div>
+                        <StatusBadge className="col-start-2 row-start-1 justify-self-end md:col-auto md:row-auto md:justify-self-start" status={project.status} />
+                        <span className="mono text-right text-xs text-muted-foreground">{updatedAt.format(project.updatedAt)}</span>
+                        <ArrowUpRight className="hidden size-4 text-muted-foreground group-hover:text-primary md:block" />
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </section>
 
           <aside className="surface p-5">
-            <div className="eyebrow">PILOT READINESS</div><h2 className="mt-2 text-sm font-medium">客户试点门槛</h2><p className="mt-2 text-xs leading-5 text-muted-foreground">这里展示真实完成状态，不用演示功能替代工程验收。</p>
-            <div className="mt-5 space-y-4">{RELEASE_MANIFEST.checks.map((check) => <div key={check.key} className="flex gap-3"><span className={cn("mt-1.5 h-1.5 w-1.5 shrink-0 rounded-full", check.status === "passed" ? "bg-emerald-400" : check.status === "blocked" ? "bg-red-400" : check.status === "recorded" ? "bg-sky-400" : "bg-slate-500")} /><div><div className="text-xs font-medium leading-5">{check.title}</div><div className="mt-0.5 text-[11px] leading-5 text-muted-foreground">{check.evidence}</div></div></div>)}</div>
-            <Button variant="outline" className="mt-6 w-full gap-2" onClick={() => navigate("/validation")}>查看验证边界<ArrowRight className="h-4 w-4" /></Button>
+            <div className="flex items-center justify-between">
+              <h2 className="text-base font-semibold">客户试点门槛</h2>
+              <span className="text-xs text-muted-foreground">已通过 {passed} / {checks.length}</span>
+            </div>
+            <div className="my-4 flex gap-1" aria-hidden="true">
+              {checks.map((check) => <span key={check.key} className={cn("h-1 flex-1 rounded-full bg-muted", check.status === "passed" && "bg-emerald-400", check.status === "blocked" && "bg-red-400", check.status === "recorded" && "bg-sky-400")} />)}
+            </div>
+            <ul className="space-y-4">
+              {checks.filter((check) => check.status === "blocked" || check.status === "pending").map((check) => (
+                <li key={check.key}>
+                  <div className="flex flex-wrap items-center justify-between gap-1 text-[13px] font-medium">{check.title}<StatusBadge status={check.status} /></div>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{check.evidence}</p>
+                </li>
+              ))}
+            </ul>
+            <Button asChild variant="outline" className="mt-5 w-full">
+              <Link to="/validation">查看全部记录与验证边界<ArrowRight /></Link>
+            </Button>
           </aside>
         </div>
       </div>

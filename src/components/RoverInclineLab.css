@@ -1,0 +1,143 @@
+.rover-lab {
+  --side: clamp(30px, 3.8vw, 60px);
+  --bottom: clamp(32px, 2.8vw, 44px);
+  --button: 144px;
+  --orange: hsl(var(--primary));
+  overflow: hidden;
+  border: 1px solid #ffffff20;
+  border-radius: 18px;
+  background: #14181e;
+  box-shadow: 0 14px 42px #0002;
+}
+
+.rover-lab__stage {
+  isolation: isolate;
+  position: relative;
+  display: grid;
+  grid-template-columns: 44% 56%;
+  grid-template-areas: "intro ." "controls ." "actions .";
+  align-content: space-between;
+  min-height: clamp(438px, 32.8vw, 510px);
+  padding-block: var(--bottom);
+}
+.rover-lab__intro { grid-area: intro; padding-left: var(--side); align-self: end; }
+.rover-lab__subject { display: flex; align-items: center; gap: 12px; color: var(--orange); font-size: 13px; font-weight: 600; letter-spacing: .075em; }
+.rover-lab__subject > :last-child { color: #ffffff50; font-weight: 400; }
+.rover-lab h2 { margin: 16px 0 14px; font-size: clamp(36px, 3.85vw, 58px); font-weight: 700; line-height: 1.17; letter-spacing: -.04em; }
+.rover-lab__prompt { color: #c1c6cf; font-size: clamp(14px, 1.1vw, 17px); line-height: 1.65; }
+.rover-lab__scene { position: absolute; z-index: -1; inset: 0 0 0 21%; }
+.rover-lab__scene > img { width: 100%; height: 100%; object-fit: cover; object-position: 56% 35%; }
+.rover-lab__scene::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none;
+  background: linear-gradient(90deg, #14181e, #14181eeb 11%, #14181e85 24%, transparent 43%),
+    linear-gradient(0deg, #070b10b0, transparent 30%);
+}
+.rover-lab__gauge { position: absolute; bottom: 6%; right: 5%; z-index: 1; width: 37%; color: var(--orange); filter: drop-shadow(0 1px 3px #000); }
+.rover-lab__views {
+  position: absolute; z-index: 1; top: 22px; right: 24px; display: flex; padding: 3px;
+  background: #0a0c10ad; backdrop-filter: blur(14px); border: 1px solid #ffffff30; border-radius: 10px;
+}
+.rover-lab__views button { display: inline-flex; align-items: center; gap: 6px; height: 31px; padding-inline: 11px; border-radius: 7px; font-size: 12px; font-weight: 500; color: #e4e7ed; }
+.rover-lab__views button:hover { background: #ffffff14; }
+.rover-lab__views button[aria-pressed="true"] { background: #fff; color: #13171d; }
+.rover-lab__drawing {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: flex-end;
+  background-color: #191e26;
+  background-image: linear-gradient(90deg, #98b0ce10 1px, transparent 1px), linear-gradient(#98b0ce10 1px, transparent 1px);
+  background-size: 26px 26px;
+}
+.rover-lab__drawing figcaption { position: absolute; bottom: 20px; right: 24px; z-index: 1; font-size: 12px; color: #c9ced9; }
+.rover-lab__drawing svg { width: 74%; height: 88%; overflow: hidden; }
+
+.rover-lab__controls { grid-area: controls; margin: clamp(20px, 2vw, 32px) 0 0 var(--side); width: min(76%, 422px); }
+.rover-lab__range-title, .rover-lab__limits, .rover-lab__result { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rover-lab__range-title label { font-size: 14px; font-weight: 600; }
+.rover-lab__range-title output { font: 600 26px/1 "Segoe UI", sans-serif; color: var(--orange); font-variant-numeric: tabular-nums; }
+.rover-lab__limits { color: #acb3bf; font-size: 12px; font-variant-numeric: tabular-nums; }
+.rover-lab__limits span { width: 18px; text-align: center; }
+.rover-lab__result { margin-top: 19px; border-block: 1px solid #ffffff1f; padding-block: 15px; font-size: 14px; }
+.rover-lab__result > :last-child { color: #b9c0ca; }
+.rover-lab__result b { color: white; margin-left: 6px; font-size: 16px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.rover-lab__status { display: inline-flex; align-items: center; gap: 10px; color: #60e5ab; font-weight: 600; }
+.rover-lab__status::before { content: ""; width: 7px; height: 7px; margin-left: 4px; border-radius: 50%; background: currentColor; box-shadow: 0 0 0 4px #49e5a318; }
+.rover-lab__result[data-caution="true"] .rover-lab__status { color: #ffb573; }
+.rover-lab__result[data-caution="true"] .rover-lab__status::before { box-shadow: 0 0 0 4px #ffab651a; }
+
+.rover-lab__actions { grid-area: actions; padding: 26px 0 0 var(--side); }
+.rover-lab__next {
+  display: inline-flex; align-items: center; justify-content: center; gap: 17px; width: var(--button); height: 46px;
+  border-radius: 9px; background: var(--orange); color: #1d1009; font-size: 15px; font-weight: 650;
+  box-shadow: inset 0 1px 0 #ffffff40, 0 4px 20px #ff69151a;
+}
+.rover-lab__next:hover { background: #ff925d; }
+.rover-lab__details { position: relative; }
+.rover-lab__details summary {
+  position: absolute; bottom: calc(100% + var(--bottom)); left: calc(var(--side) + var(--button) + 22px);
+  display: flex; align-items: center; gap: 9px; height: 46px; color: #d5dae3;
+  font-size: 13px; cursor: pointer; list-style: none; white-space: nowrap;
+}
+.rover-lab__details summary::-webkit-details-marker { display: none; }
+.rover-lab__details summary:hover { color: white; }
+.rover-lab__details[open] summary svg:last-child { transform: rotate(180deg); }
+.rover-lab__evidence { display: grid; grid-template-columns: minmax(220px, 1fr) minmax(0, 2fr); gap: 40px; border-top: 1px solid hsl(var(--border)); padding: 28px var(--side); color: #c6ccd6; font-size: 13px; line-height: 1.7; }
+.rover-lab__settings fieldset { margin: 0 0 18px; padding: 0; }
+.rover-lab__settings legend, .rover-lab__settings label { color: #e9ebee; }
+.rover-lab__settings fieldset div { display: flex; gap: 6px; margin-top: 8px; }
+.rover-lab__settings button { min-width: 54px; min-height: 36px; border: 1px solid #515863; border-radius: 6px; }
+.rover-lab__settings button[aria-pressed="true"] { border-color: var(--orange); background: #ff743813; color: var(--orange); }
+.rover-lab__settings label { display: block; }
+.rover-lab__settings b { color: var(--orange); white-space: nowrap; }
+.rover-lab__settings input { display: block; width: 100%; min-height: 32px; }
+.rover-lab__basis dl { margin: 12px 0; }
+.rover-lab__basis dl div { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 5px 0; border-bottom: 1px solid hsl(var(--border)); }
+.rover-lab__basis dd { font: 600 14px/1.5 Consolas, monospace; color: white; white-space: nowrap; }
+
+@media (min-width: 801px) and (max-width: 1050px) {
+  .rover-lab__controls { width: 80%; }
+  .rover-lab__stage { grid-template-columns: 47% 53%; }
+  .rover-lab__scene { inset-inline-start: 29%; }
+  .rover-lab__scene > img { object-position: 52% center; }
+  .rover-lab__scene::after { background: linear-gradient(90deg, #14181e 2%, #14181edb 16%, transparent 61%); }
+  .rover-lab__gauge { width: 48%; }
+  .rover-lab__drawing svg { width: 79%; }
+}
+@media (min-width: 961px) and (max-height: 820px) {
+  .rover-lab { --bottom: 28px; }
+  .rover-lab__stage { min-height: clamp(405px, 53svh, 435px); }
+  .rover-lab h2 { margin: 12px 0; font-size: clamp(38px, 3.55vw, 48px); }
+  .rover-lab__controls { margin-top: 18px; }
+  .rover-lab__result { margin-top: 14px; padding-block: 11px; }
+  .rover-lab__actions { padding-top: 18px; }
+  .rover-lab__scene { left: 26%; }
+  .rover-lab__gauge { width: 33%; bottom: 3.5%; }
+  .rover-lab__views { top: 16px; right: 18px; }
+}
+@media (max-width: 800px) {
+  .rover-lab { --side: 22px; --bottom: 22px; --button: 128px; border-radius: 14px; }
+  .rover-lab__stage { grid-template-columns: 100%; grid-template-areas: "intro" "scene" "controls" "actions"; }
+  .rover-lab h2 { margin: 9px 0 7px; font-size: clamp(30px, 6.9vw, 40px); }
+  .rover-lab__subject { font-size: 12px; gap: 9px; }
+  .rover-lab__prompt { font-size: 13px; }
+  .rover-lab__scene { grid-area: scene; position: relative; inset: auto; aspect-ratio: 1.9; margin-top: 12px; }
+  .rover-lab__scene > img { object-position: right center; }
+  .rover-lab__scene::after { background: linear-gradient(#14181e, transparent 19%, transparent 70%, #14181e); }
+  .rover-lab__gauge { bottom: 0; width: 48%; right: 1%; }
+  .rover-lab__drawing svg { width: 100%; height: 100%; }
+  .rover-lab__drawing figcaption { font-size: 10px; bottom: 4px; right: var(--side); }
+  .rover-lab__views { top: 5px; left: 12px; right: auto; border-radius: 8px; padding: 2px; }
+  .rover-lab__views button { font-size: 11px; gap: 4px; padding-inline: 8px; height: 29px; border-radius: 5px; }
+  .rover-lab__views svg { display: none; }
+  .rover-lab__controls { margin: 14px var(--side) 0; width: auto; }
+  .rover-lab__range-title output { font-size: 22px; }
+  .rover-lab__result { margin-top: 12px; padding-block: 12px; font-size: 13px; }
+  .rover-lab__result b { font-size: 14px; }
+  .rover-lab__actions { padding-top: 18px; }
+  .rover-lab__evidence { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 380px) {
+  .rover-lab { --side: 15px; --button: 108px; }
+  .rover-lab__prompt { font-size: 12px; }
+  .rover-lab__next { gap: 8px; font-size: 14px; }
+  .rover-lab__details summary { left: calc(var(--side) + var(--button) + 12px); gap: 5px; font-size: 12px; }
+  .rover-lab__result { font-size: 12px; }
+}

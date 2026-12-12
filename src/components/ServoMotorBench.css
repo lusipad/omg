@@ -1,0 +1,15 @@
+.servo-bench__parts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.servo-bench__parts small, .servo-bench .focused-bench__evidence dd { font-family: Consolas, monospace; }
+.servo-bench .focused-bench__adjust { flex-wrap: wrap; }
+.servo-bench .focused-bench__adjust > div { flex: 1 1 235px; }
+.servo-bench .focused-bench__adjust strong { text-wrap: pretty; }
+
+@media (min-width: 901px) and (max-width: 1250px), (max-width: 510px) {
+  .servo-bench__parts small { max-width: 75px; text-wrap: balance; }
+  .servo-bench .focused-bench__run { width: 100%; }
+  .servo-bench .focused-bench__actions { justify-content: space-between; gap: 4px 8px; }
+  .servo-bench .focused-bench__link { font-size: 12px; }
+}
+@media (max-width: 360px) {
+  .servo-bench__parts button { font-size: 12px; letter-spacing: -.02em; padding-inline: 2px; }
+}

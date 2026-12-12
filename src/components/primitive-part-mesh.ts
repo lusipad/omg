@@ -30,7 +30,7 @@ function makeMaterial(finish: PrimitiveFinish, selected?: boolean): THREE.MeshSt
     color: cfg.color,
     metalness: cfg.metalness,
     roughness: cfg.roughness,
-    emissive: selected ? new THREE.Color(0x1f6f5b) : new THREE.Color(0x000000),
+    emissive: selected ? new THREE.Color(0xd55314) : new THREE.Color(0x000000),
     emissiveIntensity: selected ? 0.55 : 0,
   });
 }
@@ -245,11 +245,37 @@ export function createPrimitivePartGroup(
       break;
     }
     case "cylinder": {
-      const geo = new THREE.CylinderGeometry(spec.radiusMm, spec.radiusMm, spec.lengthMm, 28);
-      geo.rotateX(Math.PI / 2);
       const holder = new THREE.Group();
       holder.quaternion.copy(axisQuaternion(spec.axis));
-      holder.add(new THREE.Mesh(geo, mainMat));
+      const { radiusMm: radius, lengthMm: length } = spec;
+      let geo: THREE.BufferGeometry;
+      if (finish === "rubber_grip") {
+        // Draw the tread inside the nominal cylinder. Collision and sizing still use the part spec.
+        const outline = new THREE.Shape();
+        const bead = Math.min(radius * 0.015, length * 0.08);
+        outline.moveTo(radius, 0);
+        for (let i = 0; i < 32; i++) {
+          for (const [offset, depth] of [[0.62, 1], [0.72, 0.94], [0.9, 0.94], [1, 1]]) {
+            const a = (i + offset) * Math.PI / 16;
+            outline.lineTo(Math.cos(a) * radius * depth, Math.sin(a) * radius * depth);
+          }
+        }
+        outline.closePath();
+        geo = new THREE.ExtrudeGeometry(outline, { depth: length - 2 * bead, bevelEnabled: false });
+        geo.translate(0, 0, bead - length / 2);
+        const ring = new THREE.TorusGeometry(radius * 0.82, bead, 8, 48);
+        for (const side of [-1, 1]) {
+          const sidewall = new THREE.Mesh(ring, mainMat);
+          sidewall.position.z = side * (length / 2 - bead);
+          holder.add(sidewall);
+        }
+      } else {
+        geo = new THREE.CylinderGeometry(radius, radius, length, 40).rotateX(Math.PI / 2);
+      }
+      const mesh = new THREE.Mesh(geo, mainMat);
+      mesh.castShadow = true;
+      mesh.receiveShadow = true;
+      holder.add(mesh);
       root.add(holder);
       break;
     }

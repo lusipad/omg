@@ -8,6 +8,12 @@ import { getStudioExample, getWorkbenchTargets, publishedStudioFile, readStudioR
 
 const hash = "a".repeat(64);
 describe("工作台路由", () => {
+  it("从目录打开 PLCopen 拐角回放，忽略无关的机床参数", () => {
+    const route = { view: "workbench", exampleId: "plcopen-corner" } as const;
+    expect(getStudioExample(route.exampleId)).toMatchObject({ name: "PLCopen 过拐角", kind: "motion-replay" });
+    expect(studioHref(route)).toBe("?view=workbench&example=plcopen-corner");
+    expect(readStudioRoute(studioHref(route) + "&contour=cnc-a")).toEqual(route);
+  });
   it("三轴加工保留机床实例，同一链接中的电机整定参数不改变加工视图", () => {
     const example = { view: "workbench", exampleId: "cnc-factory", contour: "cnc-a" } as const;
     const factory = { view: "workbench", target: "factory:cnc-factory", contour: "cnc-a" } as const;

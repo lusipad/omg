@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   ArrowRight,
@@ -6,12 +6,15 @@ import {
   Camera,
   Check,
   CheckCircle2,
+  ChevronDown,
   Compass,
   Download,
   Eye,
+  FlaskConical,
   FolderOpen,
   Info,
   Layers,
+  Library,
   Link2,
   Package,
   PanelRightClose,
@@ -101,6 +104,18 @@ import {
 } from "@/lib/learning-topics";
 import L3MultiphysicsBench, { type L3BenchDomain } from "./L3MultiphysicsBench";
 import PrincipleToPracticeHub from "./PrincipleToPracticeHub";
+import RoverChassisBench from "./RoverChassisBench";
+import ServoFeedTrial from "./ServoFeedTrial";
+import ServoMotorBench from "./ServoMotorBench";
+import {
+  DEFAULT_PMSM_SELECTION,
+  EDU_CNC_X_AXIS_SPEC,
+  installCustomMotorIntoCncWorkspace,
+  pmsmRevisionTag,
+  type PmsmPartSelection,
+  type PmsmTrialSnapshot,
+} from "@/lib/pmsm-feed-journey";
+import { ROVER_WHEEL_POSITIONS, setRoverWheelDrive } from "@/lib/rover-wheel-drive";
 import PrimitivePartCreator from "./PrimitivePartCreator";
 import { SandboxBlockIcon } from "./SandboxBlockIcon";
 import SandboxViewport3D from "./SandboxViewport3D";
@@ -213,7 +228,7 @@ function makeInitialSession(initialChallengeId?: string): { stage: StudioStage; 
       },
     };
   }
-  const preset = loadUniversalArchetype("reusable-tvc-rocket");
+  const preset = loadUniversalArchetype("four-wheel-rover");
   return {
     stage: "learn",
     session: {
@@ -237,6 +252,14 @@ export default function SandboxBuilderStudio({
   const [stage, setStage] = useState<StudioStage>(initialState.stage);
   const [activeTopicId, setActiveTopicId] = useState<LearningTopicId | null>(null);
   const [learningStep, setLearningStep] = useState<1 | 2 | 3 | 4>(1);
+  const [roverEditorOpen, setRoverEditorOpen] = useState(false);
+  const lastRoverPreset = useRef<number | undefined>(undefined);
+  const [pmsmEditorOpen, setPmsmEditorOpen] = useState(false);
+  const [pmsmSelection, setPmsmSelection] = useState<PmsmPartSelection>(DEFAULT_PMSM_SELECTION);
+  const [pmsmTargetMm, setPmsmTargetMm] = useState(10);
+  const [pmsmLastRun, setPmsmLastRun] = useState<PmsmTrialSnapshot | null>(null);
+  const [pmsmBaseline, setPmsmBaseline] = useState<PmsmTrialSnapshot | null>(null);
+  const [pmsmWorkbenchBusy, setPmsmWorkbenchBusy] = useState(false);
   const [l3Domain, setL3Domain] = useState<L3BenchDomain>("pmsm");
   const [session, setSession] = useState<MachineEditorSession>(initialState.session);
   const [customModules, setCustomModules] = useState<CustomModuleRecord[]>(readCustomModules);
@@ -414,11 +437,11 @@ export default function SandboxBuilderStudio({
     [livePhysics],
   );
 
-  const pushSessionUpdate = useCallback((nextWorkspace: TwinWorkspace, nextAssembly: MechanicalAssembly) => {
+  const pushSessionUpdate = useCallback((nextWorkspace: TwinWorkspace, nextAssembly: MechanicalAssembly, commands = nextAssembly.commands) => {
     setSession((prev) => ({
       workspace: nextWorkspace,
       assembly: nextAssembly,
-      commands: { ...nextAssembly.commands },
+      commands: { ...commands },
       dirty: true,
       history: [...prev.history.slice(-15), { workspace: prev.workspace, assembly: prev.assembly }],
     }));
@@ -539,6 +562,7 @@ export default function SandboxBuilderStudio({
   }
 
   function startBlankCanvas(labId: FromZeroLabId | "" = "", keepTopicId: LearningTopicId | null = null) {
+    lastRoverPreset.current = undefined;
     setError("");
     const zero = createZeroBlankSandbox();
     pushSessionUpdate(zero.workspace, zero.assembly);
@@ -559,6 +583,7 @@ export default function SandboxBuilderStudio({
   }
 
   function handleLoadShowcase(id: ShowcaseTemplateId, targetStage: "build" | "simulate") {
+    lastRoverPreset.current = undefined;
     setError("");
     const loaded = loadShowcaseData(id);
     pushSessionUpdate(loaded.workspace, loaded.assembly);
@@ -589,23 +614,40 @@ export default function SandboxBuilderStudio({
     setStage("learn");
   }
 
-  function handleEnterDissect(topicId: LearningTopicId) {
+  function handleEnterDissect(topicId: LearningTopicId, drivenWheels?: number) {
     const topic = LEARNING_TOPICS.find((t) => t.id === topicId);
     if (!topic) return;
     setError("");
-    const loaded = loadShowcaseData(topic.templateId);
-    pushSessionUpdate(loaded.workspace, loaded.assembly);
+    const resumeRover = topicId === "rover" && session.assembly.id === "archetype-four-wheel-rover";
+    const resumePmsm = topicId === "pmsm" && session.assembly.id === "l3-pmsm-cutaway-drive";
+    const resumeFocused = resumeRover || resumePmsm;
+    const loaded = resumeFocused ? session : loadShowcaseData(topic.templateId);
+    let assembly = loaded.assembly;
+    if (topicId === "rover" && drivenWheels !== undefined && (!resumeRover || drivenWheels !== lastRoverPreset.current)) {
+      for (const [index, wheel] of ROVER_WHEEL_POSITIONS.entries()) {
+        assembly = setRoverWheelDrive(loaded.workspace, assembly, wheel.id, index < drivenWheels);
+      }
+      lastRoverPreset.current = drivenWheels;
+    }
+    if (!resumeFocused || assembly !== loaded.assembly) {
+      const nextWorkspace = assembly === loaded.assembly ? loaded.workspace : upsertMechanicalAssembly(loaded.workspace, assembly);
+      pushSessionUpdate(nextWorkspace, assembly, resumeFocused ? session.commands : assembly.commands);
+    }
+    setRoverEditorOpen(false);
+    setPmsmEditorOpen(false);
     setFromZeroLabId("");
     setLabEngineModuleId("");
     setActiveTopicId(topicId);
     setLearningStep(2);
     setArmedItem(null);
     setPreferredParentId("");
-    setXrayMode(true);
-    setExplodePct(38);
+    setXrayMode(topicId !== "rover");
+    setExplodePct(topicId === "rover" || topicId === "pmsm" ? 0 : 38);
     const firstSpot = topic.hotspots[0];
-    setSelectedNodeId(firstSpot?.nodeId ?? "");
-    setHoverHint(firstSpot ? `${firstSpot.label}：${firstSpot.note}` : "");
+    setSelectedNodeId(
+      topicId === "rover" ? "wheel_fl" : topicId === "pmsm" ? "rotor_shaft" : firstSpot?.nodeId ?? "",
+    );
+    setHoverHint(topicId !== "rover" && topicId !== "pmsm" && firstSpot ? `${firstSpot.label}：${firstSpot.note}` : "");
     setStage("build");
     setFitToken((n) => n + 1);
   }
@@ -643,12 +685,15 @@ export default function SandboxBuilderStudio({
     setLearningStep(4);
     const builtCustomMotorInLab =
       topicId === "pmsm" && fromZeroLabId === "lab-motor" && session.assembly.nodes.length > 0;
-    if (mode === "l3" || (!mode && topicId === "pmsm" && !builtCustomMotorInLab)) {
+    if (mode === "l3") {
       setL3Domain(topic.l3Domain ?? "pmsm");
       setStage("l3");
       return;
     }
-    if (session.assembly.nodes.length === 0) {
+    if (topicId === "pmsm" && !builtCustomMotorInLab && session.assembly.id !== "l3-pmsm-cutaway-drive") {
+      const loaded = loadShowcaseData(topic.templateId);
+      pushSessionUpdate(loaded.workspace, loaded.assembly);
+    } else if (session.assembly.nodes.length === 0) {
       const loaded = loadShowcaseData(topic.templateId);
       pushSessionUpdate(loaded.workspace, loaded.assembly);
     }
@@ -854,6 +899,7 @@ export default function SandboxBuilderStudio({
     setError("");
     try {
       const loaded = loadSandboxMachineFromWorkspace(workspace, assemblyId);
+      lastRoverPreset.current = undefined;
       setSession({
         workspace: loaded.workspace,
         assembly: loaded.assembly,
@@ -909,6 +955,50 @@ export default function SandboxBuilderStudio({
       onNavigate({ view: "workbench", target: `system:${system.id}` }, `已生成闭环仿真系统「${system.name}」。`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "转换 Modelica 闭环系统失败。");
+    }
+  }
+
+  async function launchPmsmCncWorkbench() {
+    if (pmsmWorkbenchBusy) return;
+    setError("");
+    setPmsmWorkbenchBusy(true);
+    try {
+      const hasExistingCncA = Boolean(
+        workspace.factories?.some((f) =>
+          f.resources.some((r) => {
+            if (r.id !== "cnc-a") return false;
+            const pkg = workspace.packages.find((p) => packageKey(p) === r.packageKey);
+            return pkg?.axisPorts?.some((port) => port.id === "x" && port.fit === EDU_CNC_X_AXIS_SPEC.fit);
+          }),
+        ),
+      );
+      let factoryTemplateWs = workspace;
+      if (!hasExistingCncA) {
+        const { loadStudioExample } = await import("@/lib/studio-example-workspace");
+        const ac = new AbortController();
+        const loaded = await loadStudioExample("factory", ac.signal, "assemblies/cnc-factory/project.twin.json");
+        factoryTemplateWs = loaded.workspace;
+      }
+      const installed = installCustomMotorIntoCncWorkspace(
+        workspace,
+        factoryTemplateWs,
+        pmsmSelection,
+        pmsmTargetMm,
+      );
+      onSaveWorkspace(installed.workspace);
+      onNavigate(
+        {
+          view: "workbench",
+          target: `factory:${installed.layout.id}`,
+          motorAxis: "cnc-a",
+          axis: "x",
+        },
+        `已将自组电机「EDU-40 @ ${pmsmRevisionTag(pmsmSelection)}」装入 CNC-A 的 X 轴，可直接复算或继续三轴圆槽加工。`,
+      );
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "装入 CNC-A 专业工作台失败。");
+    } finally {
+      setPmsmWorkbenchBusy(false);
     }
   }
 
@@ -981,17 +1071,27 @@ export default function SandboxBuilderStudio({
     () => (activeTopicId ? LEARNING_TOPICS.find((t) => t.id === activeTopicId) ?? null : null),
     [activeTopicId],
   );
+  const roverJourney = activeTopicId === "rover" && session.assembly.id === "archetype-four-wheel-rover";
+  const pmsmJourney =
+    activeTopicId === "pmsm" && !fromZeroLabId && session.assembly.id === "l3-pmsm-cutaway-drive";
+  const focusedRoverBuild = roverJourney && stage === "build" && !roverEditorOpen;
+  const focusedPmsmBuild = pmsmJourney && stage === "build" && !pmsmEditorOpen;
+  const focusedBuild = focusedRoverBuild || focusedPmsmBuild;
+  const focusedRoverSim = roverJourney && stage === "simulate";
+  const focusedPmsmSim = pmsmJourney && stage === "simulate";
+  const focusedSimulation = focusedRoverSim || focusedPmsmSim;
+  const simpleHeader = stage === "learn" || focusedBuild || focusedSimulation;
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col gap-2 overflow-hidden">
-      {/* Compact Single-Row 3-Tab Studio Header */}
-      <header className="surface flex shrink-0 flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 md:flex-nowrap">
+    <div className={`flex h-full min-h-0 flex-1 flex-col overflow-hidden ${simpleHeader ? "" : "gap-2 p-2 sm:p-2.5"}`}>
+      <header className={simpleHeader ? "studio-masthead" : "surface flex shrink-0 flex-wrap items-center justify-between gap-2 px-2.5 py-1.5 lg:flex-nowrap"}>
         <div className="flex min-w-0 items-center gap-1.5 overflow-hidden">
-          <h1 className="flex shrink-0 items-center gap-1 text-sm font-semibold text-foreground">
-            <Blocks className="size-4 text-primary" />
+          <h1 className={simpleHeader ? "studio-brand" : "flex shrink-0 items-center gap-1.5 text-sm font-semibold"}>
+            <img src={`${import.meta.env.BASE_URL}favicon.svg`} className={simpleHeader ? undefined : "size-5"} alt="" />
             <span>构元</span>
+            {simpleHeader && <span className="studio-brand-caption">机械造物台</span>}
           </h1>
-          {stage !== "learn" && (
+          {!simpleHeader && (
             <Button
               size="sm"
               variant="outline"
@@ -1007,13 +1107,10 @@ export default function SandboxBuilderStudio({
           )}
         </div>
 
-        {/* 3 Clean Primary Stages: Principle Route | Free Build | Physics Simulation */}
-        <div role="tablist" aria-label="造物工作流阶段" className="flex shrink-0 items-center gap-0.5 rounded-md border bg-background/70 p-0.5">
+        <nav aria-label="造物工作流阶段" className={simpleHeader ? "studio-stage-nav" : "flex shrink-0 items-center gap-0.5 rounded-md border bg-background/70 p-0.5 max-lg:order-last max-lg:w-full max-lg:justify-center max-sm:[&>button]:flex-1 max-sm:[&>button]:gap-1 max-sm:[&>button]:px-1"}>
           <Button
             size="sm"
-            role="tab"
-            aria-label="原理路线"
-            aria-selected={stage === "learn"}
+            aria-current={stage === "learn" ? "page" : undefined}
             variant={stage === "learn" ? "default" : "ghost"}
             className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
@@ -1021,41 +1118,46 @@ export default function SandboxBuilderStudio({
               setStage("learn");
             }}
           >
-            <Sparkles className="size-3.5" /> 原理路线
+            <FlaskConical className="size-3.5" /> 原理实验
           </Button>
           <Button
             size="sm"
-            role="tab"
             aria-label="自由拼装"
-            aria-selected={stage === "build"}
+            aria-current={stage === "build" ? "page" : undefined}
             variant={stage === "build" ? "default" : "ghost"}
             className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
               setArmedItem(null);
+              if (stage === "learn" && activeTopicId === "pmsm" && session.assembly.id !== "l3-pmsm-cutaway-drive") {
+                handleEnterDissect("pmsm");
+                return;
+              }
               setStage("build");
               setFitToken((n) => n + 1);
             }}
           >
             <Blocks className="size-3.5" /> 自由拼装
-            <span className="ml-0.5 rounded bg-background/40 px-1 text-[10px]">
+            {!simpleHeader && <span className="ml-0.5 rounded bg-background/40 px-1 text-[10px]">
               {session.assembly.nodes.length}
-            </span>
+            </span>}
           </Button>
           <Button
             size="sm"
-            role="tab"
-            aria-label="物理仿真"
-            aria-selected={stage === "simulate" || stage === "l3"}
+            aria-current={stage === "simulate" || stage === "l3" ? "page" : undefined}
             variant={stage === "simulate" || stage === "l3" ? "default" : "ghost"}
             className="h-7 whitespace-nowrap px-2.5 text-xs"
             onClick={() => {
               setArmedItem(null);
+              if (stage === "learn" && activeTopicId === "pmsm" && session.assembly.id !== "l3-pmsm-cutaway-drive") {
+                handleEnterTopicVerify("pmsm");
+                return;
+              }
               setStage("simulate");
             }}
           >
             <Play className="size-3.5" /> 物理仿真
           </Button>
-        </div>
+        </nav>
 
         {/* Clean Secondary Actions */}
         <div className="flex shrink-0 items-center gap-1">
@@ -1064,7 +1166,7 @@ export default function SandboxBuilderStudio({
               <Check className="size-3" /> {saveFeedback}
             </span>
           )}
-          {stage !== "learn" && assemblyAnalysis.interferences.length > 0 && (
+          {!simpleHeader && assemblyAnalysis.interferences.length > 0 && (
             <Button
               size="sm"
               variant="destructive"
@@ -1075,20 +1177,27 @@ export default function SandboxBuilderStudio({
               干涉 ({assemblyAnalysis.interferences.length})
             </Button>
           )}
-          {stage !== "learn" && (
+          {!simpleHeader && (
             <Button size="sm" variant="outline" className="h-7 whitespace-nowrap px-2 text-xs" onClick={() => setBomOpen(true)}>
               <Package className="size-3.5" />
               {session.assembly.nodes.length > 0 ? `BOM ¥${livePhysics.totalCostCny}` : "BOM"}
             </Button>
           )}
 
+          {simpleHeader && (
+            <Button size="sm" variant="ghost" className="studio-action" onClick={() => onNavigate({ view: "examples" })}>
+              <Library /> 算例库
+            </Button>
+          )}
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <Button size="sm" variant="secondary" aria-label="进阶工程" className="h-7 whitespace-nowrap px-2 text-xs">
-                <Wrench className="size-3.5" /> 进阶
+              <Button size="sm" variant={simpleHeader ? "outline" : "secondary"} aria-label="进阶工程" className={simpleHeader ? "studio-action" : "h-7 whitespace-nowrap px-2 text-xs"}>
+                <Wrench className="size-3.5" /> {simpleHeader ? "进阶工程" : "进阶"}
+                {simpleHeader && <ChevronDown className="size-3.5" />}
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-64">
+              {(focusedBuild || focusedSimulation) && <DropdownMenuItem onSelect={() => setBomOpen(true)}><Package /> 查看材料清单</DropdownMenuItem>}
               <DropdownMenuItem onSelect={() => handleSaveCurrentMachine()} disabled={session.assembly.nodes.length === 0}>
                 <Save /> 保存当前作品到本地
               </DropdownMenuItem>
@@ -1139,8 +1248,14 @@ export default function SandboxBuilderStudio({
                 </DropdownMenuItem>
               )}
               <DropdownMenuSeparator />
+              <DropdownMenuItem onSelect={() => onNavigate({ view: "workbench" })}>
+                <Compass /> 求解工作台
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => onNavigate({ view: "resources" })}>
+                <Package /> 器件与模型库
+              </DropdownMenuItem>
               <DropdownMenuItem onSelect={() => onNavigate({ view: "examples" })}>
-                <Compass /> 浏览器件库与 16 个标准算例
+                <Library /> 标准算例库
               </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -1148,7 +1263,7 @@ export default function SandboxBuilderStudio({
       </header>
 
       {/* Active 4-Step Learning Progress Strip (shown across Steps ②, ③, ④) */}
-      {activeTopic && stage !== "learn" && (
+      {activeTopic && stage !== "learn" && !focusedBuild && !focusedSimulation && (
         <div
           aria-label="当前原理到实操路线进度"
           className="surface flex shrink-0 flex-wrap items-center justify-between gap-2 border-primary/35 bg-primary/[0.07] px-3 py-1.5 text-xs"
@@ -1165,14 +1280,20 @@ export default function SandboxBuilderStudio({
             <span className="text-muted-foreground">→</span>
             <button
               type="button"
-              onClick={() => handleEnterDissect(activeTopic.id)}
+              onClick={() =>
+                roverJourney
+                  ? setRoverEditorOpen(false)
+                  : pmsmJourney
+                    ? setPmsmEditorOpen(false)
+                    : handleEnterDissect(activeTopic.id)
+              }
               className={`rounded px-1.5 py-0.5 text-[11px] ${
                 learningStep === 2 && stage === "build"
                   ? "bg-primary font-semibold text-primary-foreground"
                   : "text-muted-foreground hover:bg-muted hover:text-foreground"
               }`}
             >
-              ② 拆真机
+              {roverJourney ? "返回底盘拼装" : pmsmJourney ? "返回电机选件" : "② 拆真机"}
             </button>
             <span className="text-muted-foreground">→</span>
             <button
@@ -1258,7 +1379,7 @@ export default function SandboxBuilderStudio({
                 className="h-7 px-2.5 text-xs"
                 onClick={() => handleEnterTopicVerify(activeTopic.id, "mujoco")}
               >
-                ← 切回 MuJoCo 3D
+                {activeTopic.id === "pmsm" && !fromZeroLabId ? "← 返回阶跃试跑" : "← 切回 MuJoCo 3D"}
               </Button>
             )}
             <button
@@ -1275,32 +1396,63 @@ export default function SandboxBuilderStudio({
       )}
 
       {/* Stage 1: Principle-to-Practice Learning Hub & Interactive Micro-Labs */}
-      {stage === "learn" && (
-        <PrincipleToPracticeHub
-          activeTopicId={activeTopicId}
-          savedMachines={savedMachines}
-          onSelectTopic={handleSelectTopic}
-          onEnterDissect={handleEnterDissect}
-          onEnterGuidedBuild={handleEnterGuidedBuild}
-          onEnterVerify={handleEnterTopicVerify}
-          onStartBlank={() => startBlankCanvas("")}
-          onLoadShowcase={handleLoadShowcase}
-          onOpenSaved={handleOpenSaved}
-          onDeleteSaved={(id) => onSaveWorkspace(deleteSandboxMachineFromWorkspace(workspace, id))}
-        />
-      )}
+      <PrincipleToPracticeHub
+        visible={stage === "learn"}
+        activeTopicId={activeTopicId}
+        savedMachines={savedMachines}
+        onSelectTopic={handleSelectTopic}
+        onEnterDissect={handleEnterDissect}
+        onEnterGuidedBuild={handleEnterGuidedBuild}
+        onEnterVerify={handleEnterTopicVerify}
+        onStartBlank={() => startBlankCanvas("")}
+        onLoadShowcase={handleLoadShowcase}
+        onOpenSaved={handleOpenSaved}
+        onDeleteSaved={(id) => onSaveWorkspace(deleteSandboxMachineFromWorkspace(workspace, id))}
+      />
 
-      {/* Stage 2: Focused 3-Pane Build Workbench */}
-      {stage === "build" && (
+      {/* Stage 2: Focused Build Workbenches (Rover / PMSM) */}
+      {focusedRoverBuild && (
+        <>
+          {error && <p role="alert" className="px-4 text-sm text-destructive">{error}</p>}
+          <RoverChassisBench
+            workspace={session.workspace} assembly={session.assembly} commands={session.commands}
+            selectedNodeId={selectedNodeId} onSelectNode={setSelectedNodeId}
+            onSetWheelDrive={(id, enabled) => {
+              const next = setRoverWheelDrive(session.workspace, session.assembly, id, enabled);
+              if (next !== session.assembly) pushSessionUpdate(upsertMechanicalAssembly(session.workspace, next), next, session.commands);
+            }}
+            onSimulate={() => handleEnterTopicVerify("rover")}
+            onOpenEditor={() => setRoverEditorOpen(true)}
+          />
+        </>
+      )}
+      {focusedPmsmBuild && (
+        <>
+          {error && <p role="alert" className="px-4 text-sm text-destructive">{error}</p>}
+          <ServoMotorBench
+            workspace={session.workspace}
+            assembly={session.assembly}
+            commands={session.commands}
+            selectedNodeId={selectedNodeId}
+            selection={pmsmSelection}
+            workbenchBusy={pmsmWorkbenchBusy}
+            onSelectNode={setSelectedNodeId}
+            onChangeSelection={setPmsmSelection}
+            onSimulate={() => handleEnterTopicVerify("pmsm")}
+            onOpenEditor={() => setPmsmEditorOpen(true)}
+            onOpenWorkbench={() => void launchPmsmCncWorkbench()}
+          />
+        </>
+      )}
+      {stage === "build" && !focusedBuild && (
         <div
-          className={`grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden max-md:grid-rows-[44dvh_auto_minmax(0,1fr)] ${
+          className={`grid min-h-0 flex-1 grid-cols-1 gap-2 overflow-hidden max-lg:grid-rows-[min(44dvh,52%)_auto_minmax(0,1fr)] ${
             outlinerOpen
-              ? "md:grid-cols-[16.5rem_minmax(0,1fr)_16.5rem] xl:grid-cols-[18.5rem_minmax(0,1fr)_18.5rem]"
-              : "md:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[18.5rem_minmax(0,1fr)]"
+              ? "lg:grid-cols-[16.5rem_minmax(0,1fr)_16.5rem] xl:grid-cols-[18.5rem_minmax(0,1fr)_18.5rem]"
+              : "lg:grid-cols-[16.5rem_minmax(0,1fr)] xl:grid-cols-[18.5rem_minmax(0,1fr)]"
           }`}
         >
-          {/* Mobile Pane Switcher (<768px) */}
-          <div className="flex shrink-0 gap-1.5 md:hidden" role="tablist" aria-label="移动端面板切换">
+          <div className="flex shrink-0 gap-1.5 lg:hidden" role="tablist" aria-label="移动端面板切换">
             <Button
               size="sm"
               role="tab"
@@ -1326,8 +1478,8 @@ export default function SandboxBuilderStudio({
           {/* LEFT PANE: Parts & Subassemblies */}
           <aside
             aria-label="零件与总成面板"
-            className={`surface min-h-0 flex-col gap-2 overflow-hidden p-3 text-xs max-md:row-start-3 md:col-start-1 md:row-start-1 ${
-              mobileTab === "left" ? "flex" : "hidden md:flex"
+            className={`surface min-h-0 flex-col gap-2 overflow-hidden p-3 text-xs max-lg:row-start-3 lg:col-start-1 lg:row-start-1 ${
+              mobileTab === "left" ? "flex" : "hidden lg:flex"
             }`}
           >
             {/* 6 Clean Category Tabs */}
@@ -1461,7 +1613,7 @@ export default function SandboxBuilderStudio({
                 </Button>
                 <p className="text-[11px] text-muted-foreground">点击选安装球 · 右上角 ＋ 直接吸合</p>
 
-                <div className="grid grid-cols-2 gap-2">
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-2">
                   {filteredBlocks.map((blk) => {
                     const isArmed = armedItem?.kind === "block" && armedItem.id === blk.id;
                     return (
@@ -1517,7 +1669,7 @@ export default function SandboxBuilderStudio({
           </aside>
 
           {/* CENTER PANE: Docked Toolbar + Unobstructed 3D Viewport */}
-          <main className="surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden max-md:row-start-1 md:col-start-2 md:row-start-1">
+          <main className="surface flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden max-lg:row-start-1 lg:col-start-2 lg:row-start-1">
             <div className="flex shrink-0 flex-wrap items-center justify-between gap-1 border-b px-2 py-1.5">
               <div className="flex flex-wrap items-center gap-1">
                 {session.history.length > 0 && (
@@ -1590,7 +1742,7 @@ export default function SandboxBuilderStudio({
                 <Button
                   size="sm"
                   variant="outline"
-                  className="hidden h-7 px-2 text-xs md:inline-flex"
+                  className="hidden h-7 px-2 text-xs lg:inline-flex"
                   aria-label={outlinerOpen ? "收起右侧结构与属性栏" : "展开右侧结构与属性栏"}
                   onClick={() => setOutlinerOpen((v) => !v)}
                 >
@@ -1602,7 +1754,7 @@ export default function SandboxBuilderStudio({
             <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
               {viewportHudText && (
                 <div className="pointer-events-none absolute inset-x-2.5 top-2.5 z-10 flex justify-center">
-                  <div className="pointer-events-auto flex max-w-xl flex-wrap items-center gap-1.5 rounded-full border border-primary/35 bg-[#101c1a]/92 px-3 py-1 text-xs text-foreground shadow-md backdrop-blur">
+                  <div className="pointer-events-auto flex min-w-0 max-w-xl flex-wrap items-center gap-1.5 rounded-xl border border-primary/35 bg-card/95 px-3 py-1 text-xs text-foreground shadow-md backdrop-blur">
                     <span className="truncate">{viewportHudText}</span>
                     {armedItem && (
                       <>
@@ -1667,10 +1819,10 @@ export default function SandboxBuilderStudio({
             {/* Empty Canvas Helpful Overlay */}
             {session.assembly.nodes.length === 0 && !activeLabEval && (
               <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center p-4">
-                <div className="pointer-events-auto max-w-sm space-y-2 rounded-lg border border-dashed border-primary/50 bg-[#0b1412]/88 px-4 py-3 text-center text-xs text-foreground shadow-lg backdrop-blur">
+                <div className="pointer-events-auto max-w-sm space-y-2 rounded-lg border border-dashed border-primary/50 bg-card/95 px-4 py-3 text-center text-xs text-foreground shadow-lg backdrop-blur">
                   <p className="font-semibold text-primary">空白画布（0 件）</p>
                   <p className="leading-relaxed text-muted-foreground">
-                    点击左侧任意零件或「自定义几何零件」放置第 1 件基准刚体，也可以直接载入成品样机拆改。
+                    选择一个零件放到画布上，或打开样机库，从现有结构开始改装。
                   </p>
                   <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => setStage("learn")}>
                     <Sparkles className="size-3.5" /> 打开原理路线与样机库 →
@@ -1686,7 +1838,7 @@ export default function SandboxBuilderStudio({
               const nextStep = activeLabEval.steps.find((s) => !s.done);
               return (
                 <div className="pointer-events-none absolute inset-x-3 bottom-10 z-20 flex justify-center">
-                  <div className="pointer-events-auto w-full max-w-lg rounded-lg border border-primary/45 bg-[#0c1614]/94 p-3 text-xs shadow-xl backdrop-blur">
+                  <div className="pointer-events-auto w-full max-w-lg rounded-lg border border-primary/45 bg-card/95 p-3 text-xs shadow-xl backdrop-blur">
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0 flex-1 space-y-1">
                         <div className="truncate font-semibold text-foreground">{activeLabEval.def.title}</div>
@@ -1843,8 +1995,8 @@ export default function SandboxBuilderStudio({
           {/* RIGHT PANE: Unified Structure & Inspector (No Sub-Tabs) */}
           <aside
             aria-label="右栏装配结构与属性"
-            className={`surface min-h-0 flex-col gap-2 overflow-hidden p-3 text-xs max-md:row-start-3 md:col-start-3 md:row-start-1 ${
-              mobileTab === "right" ? "flex" : outlinerOpen ? "hidden md:flex" : "hidden"
+            className={`surface min-h-0 flex-col gap-2 overflow-hidden p-3 text-xs max-lg:row-start-3 lg:col-start-3 lg:row-start-1 ${
+              mobileTab === "right" ? (outlinerOpen ? "flex" : "flex lg:hidden") : outlinerOpen ? "hidden lg:flex" : "hidden"
             }`}
           >
             {/* Header & Inline Mobility Toggle */}
@@ -2450,8 +2602,29 @@ export default function SandboxBuilderStudio({
         </div>
       )}
 
-      {/* Stage 3: MuJoCo Physics Simulation for Unified Active Machine */}
-      {stage === "simulate" && (
+      {/* Stage 3: Focused PMSM Modelica Trial OR MuJoCo Physics Simulation */}
+      {stage === "simulate" && focusedPmsmSim && (
+        <>
+          {error && <p role="alert" className="px-4 text-sm text-destructive">{error}</p>}
+          <ServoFeedTrial
+            selection={pmsmSelection}
+            targetMm={pmsmTargetMm}
+            lastRun={pmsmLastRun}
+            baseline={pmsmBaseline}
+            workbenchBusy={pmsmWorkbenchBusy}
+            onChangeTargetMm={setPmsmTargetMm}
+            onRunComplete={setPmsmLastRun}
+            onPinBaseline={setPmsmBaseline}
+            onBack={() => {
+              setPmsmEditorOpen(false);
+              setStage("build");
+            }}
+            onOpenWorkbench={() => void launchPmsmCncWorkbench()}
+            onOpenL3={() => handleEnterTopicVerify("pmsm", "l3")}
+          />
+        </>
+      )}
+      {stage === "simulate" && !focusedPmsmSim && (
         <Suspense
           fallback={
             <div className="surface flex flex-1 items-center justify-center text-xs text-muted-foreground">
@@ -2461,6 +2634,7 @@ export default function SandboxBuilderStudio({
         >
           <MujocoSandboxArena
             key={session.assembly.id}
+            roverFocus={focusedRoverSim}
             currentWorkspace={session.workspace}
             currentAssembly={session.assembly}
             onBackToBuild={() => {

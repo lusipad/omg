@@ -14,30 +14,24 @@ export interface TopicHotspot {
 
 export interface LearningTopicDef {
   readonly id: LearningTopicId;
-  readonly badge: string;
   readonly title: string;
   readonly question: string;
-  readonly routeSummary: string;
   readonly templateId: ShowcaseTemplateId;
   readonly labId?: FromZeroLabId;
   readonly l3Domain?: L3BenchDomain;
   readonly icon: LucideIcon;
-  readonly accentCls: string;
   readonly hotspots: readonly TopicHotspot[];
 }
 
 export const LEARNING_TOPICS: readonly LearningTopicDef[] = [
   {
     id: "rocket",
-    badge: "空天推进",
     title: "电泵矢量火箭",
     question: "纯喷管为什么推力是 0？无刷电机转速与 TVC 偏角如何决定整箭升空与转弯？",
-    routeSummary: "① 推重比微实验 → ② 39件剖面透视 → ③ 从电机从零搭箭 → ④ MuJoCo 点火升空",
     templateId: "reusable-tvc-rocket",
     labId: "lab-rocket",
     l3Domain: "rocket",
     icon: Rocket,
-    accentCls: "border-amber-500/35 bg-amber-500/[0.05]",
     hotspots: [
       { nodeId: "gg_turbopump", label: "涡轮泵", note: "高速泵送氧化剂与燃料，决定喷管质量流量 ṁ" },
       { nodeId: "tvc_nozzle", label: "TVC 主喷管", note: "摆动 ±15° 改变推力矢量方向，产生俯仰控制力矩" },
@@ -47,14 +41,11 @@ export const LEARNING_TOPICS: readonly LearningTopicDef[] = [
   },
   {
     id: "helicopter",
-    badge: "旋翼平衡",
     title: "共轴双旋翼直升机",
     question: "单旋翼为什么会让机身疯狂自旋失控？双电机反向耦合怎样精确归零反扭？",
-    routeSummary: "① 反扭抵消微实验 → ② 透视双旋翼 → ③ 从零搭共轴飞行器 → ④ MuJoCo 垂直爬升",
     templateId: "rescue-helicopter",
     labId: "lab-coaxial",
     icon: Fan,
-    accentCls: "border-sky-500/35 bg-sky-500/[0.05]",
     hotspots: [
       { nodeId: "lower_rotor", label: "下主旋翼", note: "主动高速无刷驱动，按角速度平方 ω² 产生气动升力与反扭" },
       { nodeId: "upper_rotor", label: "上反转旋翼", note: "通过多项式约束严格按 ratio = -1 等速反转，抵消偏航反扭" },
@@ -64,14 +55,11 @@ export const LEARNING_TOPICS: readonly LearningTopicDef[] = [
   },
   {
     id: "rover",
-    badge: "摩擦牵引",
     title: "四驱越障爬坡车",
     question: "轮毂电机力矩与橡胶静摩擦系数，怎样共同决定车辆极限爬坡角度？",
-    routeSummary: "① 摩擦锥微实验 → ② 透视四驱底盘 → ③ 从零装轮毂电机 → ④ 10° 坡道实测",
     templateId: "four-wheel-rover",
     labId: "lab-rover",
     icon: Car,
-    accentCls: "border-emerald-500/35 bg-emerald-500/[0.05]",
     hotspots: [
       { nodeId: "chassis", label: "自由底盘车架", note: "6-DOF 自由浮基，在 -9.81 m/s² 重力下与地面建立真实接触法向力" },
       { nodeId: "wheel_fl", label: "左前电驱胶胎", note: "轮毂电机施加转矩，通过高摩擦橡胶 (μ=1.35) 输出切向推进力" },
@@ -80,15 +68,12 @@ export const LEARNING_TOPICS: readonly LearningTopicDef[] = [
   },
   {
     id: "pmsm",
-    badge: "精密伺服",
     title: "永磁同步伺服与滚珠丝杠",
     question: "电机内部磁瓦、绕组温升、母线电压与丝杠背隙，如何共同决定定位精度？",
-    routeSummary: "① 机电热背隙微实验 → ② 36件内脏解剖 → ③ 从零手搓无刷电机 → ④ 真物理旋转与20kHz曲线",
     templateId: "pmsm-cutaway-drive",
     labId: "lab-motor",
     l3Domain: "pmsm",
     icon: Zap,
-    accentCls: "border-violet-500/35 bg-violet-500/[0.05]",
     hotspots: [
       { nodeId: "stator_core", label: "硅钢定子铁芯", note: "0.35mm 叠片抑制涡流铁损，承载 6 相紫铜绕组励磁磁场" },
       { nodeId: "magnet_n1", label: "N42SH 磁瓦", note: "高温下剩余磁通衰减，直接影响电机转矩常数 K_t" },

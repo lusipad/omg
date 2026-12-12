@@ -1,25 +1,24 @@
-import { useMemo, useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import {
   Activity,
   AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  ArrowUpRight,
   Blocks,
   Bot,
   Building2,
   Car,
   CheckCircle2,
   ChevronDown,
-  ChevronUp,
   Cog,
   Compass,
   Cpu,
-  Eye,
   Fan,
+  FolderOpen,
   Play,
   Plus,
   Rocket,
-  Sparkles,
   Trash2,
   Zap,
   type LucideIcon,
@@ -27,6 +26,10 @@ import {
 import type { MechanicalAssembly } from "@contracts/mechanical-assembly";
 import { UNIVERSAL_ARCHETYPES, type UniversalArchetypeId } from "@contracts/universal-archetypes";
 import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import RoverInclineLab from "./RoverInclineLab";
+import ServoBacklashLab from "./ServoBacklashLab";
+import "./PrincipleToPracticeHub.css";
 import {
   LEARNING_TOPICS,
   type LearningTopicId,
@@ -37,51 +40,42 @@ type ShowcaseFilter = "all" | "aerospace" | "robotics" | "mechanism";
 
 interface ShowcaseCardItem {
   readonly id: ShowcaseTemplateId;
+  readonly cover: string;
   readonly group: Exclude<ShowcaseFilter, "all">;
-  readonly badge: string;
-  readonly domain: string;
   readonly title: string;
   readonly summary: string;
   readonly icon: LucideIcon;
 }
 
-const ARCHETYPE_ICON: Record<UniversalArchetypeId, { icon: LucideIcon; group: Exclude<ShowcaseFilter, "all"> }> = {
-  "reusable-tvc-rocket": { icon: Rocket, group: "aerospace" },
-  "rescue-helicopter": { icon: Fan, group: "aerospace" },
-  "oriental-pearl-tower": { icon: Building2, group: "aerospace" },
-  "four-wheel-rover": { icon: Car, group: "robotics" },
-  "gripper-pick-arm": { icon: Bot, group: "robotics" },
-  "four-bar-linkage": { icon: Cog, group: "mechanism" },
-  "spring-suspension-rig": { icon: Activity, group: "mechanism" },
+const ARCHETYPE_META: Record<UniversalArchetypeId, Pick<ShowcaseCardItem, "icon" | "group" | "cover">> = {
+  "reusable-tvc-rocket": { icon: Rocket, group: "aerospace", cover: "rocket" },
+  "rescue-helicopter": { icon: Fan, group: "aerospace", cover: "helicopter" },
+  "oriental-pearl-tower": { icon: Building2, group: "aerospace", cover: "tower" },
+  "four-wheel-rover": { icon: Car, group: "robotics", cover: "rover" },
+  "gripper-pick-arm": { icon: Bot, group: "robotics", cover: "arm" },
+  "four-bar-linkage": { icon: Cog, group: "mechanism", cover: "linkage" },
+  "spring-suspension-rig": { icon: Activity, group: "mechanism", cover: "spring" },
 };
 
 const SHOWCASE_ITEMS: readonly ShowcaseCardItem[] = [
-  ...UNIVERSAL_ARCHETYPES.map((item) => {
-    const meta = ARCHETYPE_ICON[item.id];
-    return {
-      id: item.id,
-      group: meta.group,
-      badge: item.badge,
-      domain: item.category === "flagship" ? "空天 / 地标" : "典型机构",
-      title: item.title,
-      summary: item.subtitle,
-      icon: meta.icon,
-    };
-  }),
+  ...UNIVERSAL_ARCHETYPES.map((item) => ({
+    id: item.id,
+    title: item.title,
+    summary: item.subtitle,
+    ...ARCHETYPE_META[item.id],
+  })),
   {
     id: "gantry-mill",
+    cover: "mill",
     group: "mechanism",
-    badge: "数控机床",
-    domain: "精密加工",
     title: "龙门双立柱三轴数控铣床",
     summary: "对称双柱门架与滚珠丝杠三轴联动结构，兼顾高抗弯刚度与大工作台行程。",
     icon: Cpu,
   },
   {
     id: "pmsm-cutaway-drive",
+    cover: "pmsm",
     group: "mechanism",
-    badge: "内部解剖",
-    domain: "伺服传动",
     title: "永磁同步伺服与丝杠解剖总成",
     summary: "硅钢叠片、6 相绕组、N42SH 磁瓦、抱闸、光学码盘与全闭环光栅尺完整拆解。",
     icon: Zap,
@@ -95,11 +89,18 @@ const SHOWCASE_FILTERS: ReadonlyArray<{ id: ShowcaseFilter; label: string }> = [
   { id: "mechanism", label: "机构与机床" },
 ];
 
+const topicLabels = {
+  rocket: "推力与转向",
+  helicopter: "升力与反扭矩",
+  pmsm: "背隙与定位误差",
+};
+
 export interface PrincipleToPracticeHubProps {
+  visible: boolean;
   activeTopicId: LearningTopicId | null;
   savedMachines: ReadonlyArray<MechanicalAssembly>;
   onSelectTopic: (topicId: LearningTopicId | null) => void;
-  onEnterDissect: (topicId: LearningTopicId) => void;
+  onEnterDissect: (topicId: LearningTopicId, drivenWheels?: number) => void;
   onEnterGuidedBuild: (topicId: LearningTopicId) => void;
   onEnterVerify: (topicId: LearningTopicId, mode?: "mujoco" | "l3") => void;
   onStartBlank: () => void;
@@ -144,7 +145,7 @@ function RocketMicroLab({ onNext }: { onNext: () => void }) {
           </span>
         </div>
 
-        <svg viewBox="0 0 420 210" className="h-48 w-full rounded-md border bg-[#0a1311]">
+        <svg viewBox="0 0 420 210" className="engineering-grid h-48 w-full rounded-md border">
           {/* Ground launch pad */}
           <line x1="20" y1="186" x2="400" y2="186" stroke="#334155" strokeWidth="2" />
           <rect x="172" y="180" width="76" height="6" rx="2" fill="#475569" />
@@ -374,7 +375,7 @@ function HelicopterMicroLab({ onNext }: { onNext: () => void }) {
           </span>
         </div>
 
-        <svg viewBox="0 0 420 210" className="h-48 w-full rounded-md border bg-[#0a1311]">
+        <svg viewBox="0 0 420 210" className="engineering-grid h-48 w-full rounded-md border">
           <line x1="20" y1="186" x2="400" y2="186" stroke="#334155" strokeWidth="2" />
           <g transform={`translate(210, ${138 - (stableClimb ? 26 : 0)})`}>
             {/* Fuselage */}
@@ -494,342 +495,8 @@ function HelicopterMicroLab({ onNext }: { onNext: () => void }) {
   );
 }
 
-function RoverMicroLab({ onNext }: { onNext: () => void }) {
-  const [driveWheels, setDriveWheels] = useState<0 | 2 | 4>(4);
-  const [slopeDeg, setSlopeDeg] = useState(10);
-  const [mu, setMu] = useState(1.35);
-
-  const massKg = 2.42;
-  const weightN = massKg * 9.81;
-  const slopeRad = (slopeDeg * Math.PI) / 180;
-  const slopeDemandN = weightN * Math.sin(slopeRad);
-  const normalN = weightN * Math.cos(slopeRad);
-  const frac = driveWheels === 4 ? 1 : driveWheels === 2 ? 0.5 : 0;
-  const maxFrictionN = mu * normalN * frac;
-  const motorForceCapN = driveWheels * (0.28 / 0.042);
-  const effectiveDriveN = Math.min(maxFrictionN, motorForceCapN);
-  const maxSlopeDeg = driveWheels === 0 ? 0 : (Math.atan(mu * frac) * 180) / Math.PI;
-
-  const canClimb = driveWheels > 0 && effectiveDriveN > slopeDemandN * 1.05;
-  const verdictText = driveWheels === 0
-    ? "纯橡胶轮胎未连接轮毂电机（0 驱）：切向驱动力为 0 N，车体会在斜坡上直接溜车滑下。"
-    : !canClimb
-      ? `下滑分力 (${slopeDemandN.toFixed(1)} N) 已逼近或超过可用牵引力 (${effectiveDriveN.toFixed(1)} N)，轮胎会打滑停滞！`
-      : `${driveWheels} 轮电驱搭配摩擦系数 μ=${mu.toFixed(2)}，提供 ${effectiveDriveN.toFixed(1)} N 有效牵引力，无滑移稳稳爬上 ${slopeDeg}° 坡道！`;
-
-  return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="surface flex flex-col gap-3 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">实时因果示意图：斜坡下滑力 vs 库仑摩擦牵引锥</span>
-          <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${canClimb ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>
-            {canClimb ? "稳健爬坡" : "打滑 / 溜车"}
-          </span>
-        </div>
-
-        <svg viewBox="0 0 420 210" className="h-48 w-full rounded-md border bg-[#0a1311]">
-          <g transform={`translate(210, 146) rotate(${-slopeDeg})`}>
-            {/* Ramp surface */}
-            <line x1="-185" y1="18" x2="185" y2="18" stroke="#64748b" strokeWidth="3" />
-            {/* Rover chassis */}
-            <rect x="-46" y="-22" width="92" height="24" rx="5" fill="#cbd5e1" stroke="#475569" strokeWidth="1.4" />
-            <circle cx="-28" cy="8" r="10" fill={driveWheels === 4 ? "#10b981" : "#475569"} stroke="#e2e8f0" strokeWidth="1.5" />
-            <circle cx="28" cy="8" r="10" fill={driveWheels >= 2 ? "#10b981" : "#475569"} stroke="#e2e8f0" strokeWidth="1.5" />
-            <text x="0" y="-7" textAnchor="middle" fill="#0f172a" fontSize="9" fontWeight="600">{driveWheels} 轮电驱</text>
-
-            {/* Drive arrow up-slope */}
-            {effectiveDriveN > 0.5 && (
-              <g>
-                <line x1="48" y1="-8" x2={48 + Math.min(90, effectiveDriveN * 3)} y2="-8" stroke="#10b981" strokeWidth="3" />
-                <text x="54" y="-16" fill="#34d399" fontSize="9" fontWeight="600">牵引 {effectiveDriveN.toFixed(1)} N</text>
-              </g>
-            )}
-            {/* Slope gravity drag arrow down-slope */}
-            {slopeDemandN > 0.5 && (
-              <g>
-                <line x1="-48" y1="-8" x2={-48 - Math.min(90, slopeDemandN * 3)} y2="-8" stroke="#f43f5e" strokeWidth="3" />
-                <text x="-54" y="-16" textAnchor="end" fill="#fb7185" fontSize="9" fontWeight="600">下滑 {slopeDemandN.toFixed(1)} N</text>
-              </g>
-            )}
-          </g>
-          <text x="20" y="24" fill="#94a3b8" fontSize="10">当前坡度 α = {slopeDeg}° · 摩擦极限角 α_max = {maxSlopeDeg.toFixed(0)}°</text>
-        </svg>
-
-        <div className="space-y-2.5 text-xs">
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-background/60 px-3 py-2">
-            <span className="font-medium text-foreground">轮毂驱动电机配置</span>
-            <div className="flex gap-1">
-              {([0, 2, 4] as const).map((cnt) => (
-                <Button
-                  key={cnt}
-                  size="sm"
-                  variant={driveWheels === cnt ? "default" : "outline"}
-                  className="h-7 px-2.5 text-xs"
-                  onClick={() => setDriveWheels(cnt)}
-                >
-                  {cnt === 0 ? "0驱 (纯胶胎)" : `${cnt} 轮电驱`}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <div className="grid gap-2.5 sm:grid-cols-2">
-            <label className="block space-y-1 rounded-md border bg-background/60 p-2.5">
-              <div className="flex justify-between">
-                <span className="font-medium">斜坡坡度 α</span>
-                <span className="mono text-primary">{slopeDeg}°</span>
-              </div>
-              <input
-                type="range"
-                aria-label="斜坡坡度"
-                min={0}
-                max={35}
-                step={1}
-                value={slopeDeg}
-                className="h-4 w-full accent-primary"
-                onChange={(e) => setSlopeDeg(Number(e.currentTarget.value))}
-              />
-            </label>
-
-            <label className="block space-y-1 rounded-md border bg-background/60 p-2.5">
-              <div className="flex justify-between">
-                <span className="font-medium">轮胎静摩擦系数 μ</span>
-                <span className="mono text-primary">{mu.toFixed(2)}</span>
-              </div>
-              <input
-                type="range"
-                aria-label="轮胎静摩擦系数"
-                min={0.2}
-                max={1.35}
-                step={0.05}
-                value={mu}
-                className="h-4 w-full accent-primary"
-                onChange={(e) => setMu(Number(e.currentTarget.value))}
-              />
-            </label>
-          </div>
-        </div>
-      </div>
-
-      <div className="surface flex flex-col justify-between gap-3 p-4 text-xs">
-        <div className="space-y-3">
-          <div className={`rounded-md border p-3 ${canClimb ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-100" : "border-amber-500/45 bg-amber-500/10 text-amber-100"}`}>
-            <div className="flex items-center gap-1.5 font-semibold">
-              {canClimb ? <CheckCircle2 className="size-4 text-emerald-400" /> : <AlertTriangle className="size-4 text-amber-300" />}
-              <span>原理结论</span>
-            </div>
-            <p className="mt-1.5 leading-relaxed">{verdictText}</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">坡道下滑分力</div>
-              <div className="mono mt-0.5 text-sm font-bold text-rose-300">{slopeDemandN.toFixed(1)} N</div>
-            </div>
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">可用有效牵引</div>
-              <div className="mono mt-0.5 text-sm font-bold text-emerald-300">{effectiveDriveN.toFixed(1)} N</div>
-            </div>
-            <div className="col-span-2 rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">当前驱动极限爬坡角 α_max</div>
-              <div className="mono mt-0.5 text-sm font-bold text-sky-300">{maxSlopeDeg.toFixed(0)}°</div>
-            </div>
-          </div>
-
-          <details className="rounded-md border bg-background/50 px-2.5 py-2">
-            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
-              查看背后数学控制方程
-            </summary>
-            <p className="mono mt-1.5 break-words rounded bg-background/80 p-2 text-[11px] text-sky-300">
-              τ_motor / R ≤ μ N_i ； F_slope = M g sin α ； α_max = arctan(μ_eff)
-            </p>
-          </details>
-        </div>
-
-        <Button size="sm" className="h-9 w-full text-xs" onClick={onNext}>
-          懂原理了，去 ② 透视拆真机 <ArrowRight className="size-3.5" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
-function PmsmMicroLab({ onNext }: { onNext: () => void }) {
-  const [loadTorqueNm, setLoadTorqueNm] = useState(1.3);
-  const [backlashUm, setBacklashUm] = useState(10);
-  const [busVoltV, setBusVoltV] = useState(310);
-
-  const kt = 0.62;
-  const rPhase = 1.45;
-  const iqA = loadTorqueNm / kt;
-  const copperLossW = 1.5 * iqA * iqA * rPhase;
-  const windingTempC = 25 + copperLossW * 1.85;
-  const demagPct = windingTempC > 80 ? Math.min(18, (windingTempC - 80) * 0.12) : 0;
-  const baseSpeedRpm = Math.round((busVoltV / 310) * 3000);
-  const quadrantBumpUm = Math.round(backlashUm * 1.15);
-
-  const thermalWarn = windingTempC > 115;
-  const backlashWarn = backlashUm > 15;
-  const healthy = !thermalWarn && !backlashWarn;
-
-  const verdictText = thermalWarn
-    ? `持续过载导致铜损发热（${windingTempC.toFixed(0)} °C），磁瓦高温退磁 ${demagPct.toFixed(1)}%，伺服即将热保护停机！`
-    : backlashWarn
-      ? `丝杠背隙 ${backlashUm} μm 偏大：工作台过象限换向会产生约 ±${quadrantBumpUm} μm 滞后突跳，需双螺母预压或光栅全闭环补偿。`
-      : `母线电压 ${busVoltV} V 支持最高基速 ${baseSpeedRpm} rpm，绕组温升 ${windingTempC.toFixed(0)} °C 处于安全区，具备微米级跟随精度！`;
-
-  return (
-    <div className="grid grid-cols-1 gap-4 md:grid-cols-[minmax(0,1fr)_20rem]">
-      <div className="surface flex flex-col gap-3 p-4">
-        <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-semibold text-foreground">实时因果示意图：定子绕组温升、转子磁瓦与丝杠背隙死区</span>
-          <span className={`rounded px-2 py-0.5 text-[11px] font-medium ${healthy ? "bg-emerald-500/15 text-emerald-300" : "bg-amber-500/15 text-amber-300"}`}>
-            {thermalWarn ? "绕组过热退磁" : backlashWarn ? "过象限背隙超标" : "精密健康运行"}
-          </span>
-        </div>
-
-        <svg viewBox="0 0 420 210" className="h-48 w-full rounded-md border bg-[#0a1311]">
-          {/* Stator Cross Section (Left) */}
-          <g transform="translate(115, 105)">
-            <circle cx="0" cy="0" r="64" fill="#1e293b" stroke="#64748b" strokeWidth="3" />
-            <circle
-              cx="0"
-              cy="0"
-              r="48"
-              fill="none"
-              stroke={thermalWarn ? "#f43f5e" : windingTempC > 85 ? "#fb923c" : "#d97706"}
-              strokeWidth="12"
-              strokeDasharray="16 9"
-            />
-            <circle cx="0" cy="0" r="28" fill="#0f172a" stroke="#38bdf8" strokeWidth="3" />
-            <circle cx="0" cy="0" r="10" fill="#cbd5e1" />
-            <text x="0" y="84" textAnchor="middle" fill="#cbd5e1" fontSize="10">
-              绕组 {windingTempC.toFixed(0)} °C · I_q = {iqA.toFixed(1)} A
-            </text>
-          </g>
-
-          {/* Coupling & Ballscrew (Right) */}
-          <g transform="translate(210, 105)">
-            <rect x="0" y="-8" width="175" height="16" rx="3" fill="#475569" stroke="#94a3b8" strokeWidth="1.2" />
-            {/* Screw threads */}
-            {[20, 40, 60, 80, 100, 120, 140, 160].map((x) => (
-              <line key={x} x1={x} y1="-8" x2={x - 6} y2="8" stroke="#94a3b8" strokeWidth="1.4" />
-            ))}
-            {/* Ball nut + Backlash gap highlight */}
-            <rect x="70" y="-22" width="46" height="44" rx="4" fill="#0f766e" stroke="#2dd4bf" strokeWidth="1.5" />
-            <rect x="64" y="-12" width={Math.max(2, backlashUm * 0.45)} height="24" fill={backlashWarn ? "#f43f5e" : "#fbbf24"} opacity="0.85" />
-            <text x="92" y="42" textAnchor="middle" fill="#cbd5e1" fontSize="10">
-              背隙死区 ±{quadrantBumpUm} μm
-            </text>
-          </g>
-        </svg>
-
-        <div className="grid gap-2.5 text-xs sm:grid-cols-3">
-          <label className="block space-y-1 rounded-md border bg-background/60 p-2.5">
-            <div className="flex justify-between">
-              <span className="font-medium">负载转矩</span>
-              <span className="mono text-primary">{loadTorqueNm.toFixed(1)} N·m</span>
-            </div>
-            <input
-              type="range"
-              aria-label="负载转矩"
-              min={0.5}
-              max={3.5}
-              step={0.1}
-              value={loadTorqueNm}
-              className="h-4 w-full accent-primary"
-              onChange={(e) => setLoadTorqueNm(Number(e.currentTarget.value))}
-            />
-          </label>
-
-          <label className="block space-y-1 rounded-md border bg-background/60 p-2.5">
-            <div className="flex justify-between">
-              <span className="font-medium">丝杠背隙</span>
-              <span className="mono text-primary">{backlashUm} μm</span>
-            </div>
-            <input
-              type="range"
-              aria-label="丝杠背隙"
-              min={0}
-              max={30}
-              step={2}
-              value={backlashUm}
-              className="h-4 w-full accent-primary"
-              onChange={(e) => setBacklashUm(Number(e.currentTarget.value))}
-            />
-          </label>
-
-          <label className="block space-y-1 rounded-md border bg-background/60 p-2.5">
-            <div className="flex justify-between">
-              <span className="font-medium">母线电压</span>
-              <span className="mono text-primary">{busVoltV} V</span>
-            </div>
-            <input
-              type="range"
-              aria-label="母线电压"
-              min={180}
-              max={310}
-              step={10}
-              value={busVoltV}
-              className="h-4 w-full accent-primary"
-              onChange={(e) => setBusVoltV(Number(e.currentTarget.value))}
-            />
-          </label>
-        </div>
-      </div>
-
-      <div className="surface flex flex-col justify-between gap-3 p-4 text-xs">
-        <div className="space-y-3">
-          <div className={`rounded-md border p-3 ${healthy ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-100" : "border-amber-500/45 bg-amber-500/10 text-amber-100"}`}>
-            <div className="flex items-center gap-1.5 font-semibold">
-              {healthy ? <CheckCircle2 className="size-4 text-emerald-400" /> : <AlertTriangle className="size-4 text-amber-300" />}
-              <span>原理结论</span>
-            </div>
-            <p className="mt-1.5 leading-relaxed">{verdictText}</p>
-          </div>
-
-          <div className="grid grid-cols-2 gap-2">
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">绕组稳态温度</div>
-              <div className={`mono mt-0.5 text-sm font-bold ${thermalWarn ? "text-rose-300" : "text-foreground"}`}>
-                {windingTempC.toFixed(0)} °C
-              </div>
-            </div>
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">弱磁前基速</div>
-              <div className="mono mt-0.5 text-sm font-bold text-sky-300">{baseSpeedRpm} rpm</div>
-            </div>
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">换向背隙突跳</div>
-              <div className={`mono mt-0.5 text-sm font-bold ${backlashWarn ? "text-amber-300" : "text-emerald-300"}`}>
-                ±{quadrantBumpUm} μm
-              </div>
-            </div>
-            <div className="rounded-md border bg-background/60 p-2.5">
-              <div className="text-[11px] text-muted-foreground">高温退磁衰减</div>
-              <div className="mono mt-0.5 text-sm font-bold text-foreground">-{demagPct.toFixed(1)}%</div>
-            </div>
-          </div>
-
-          <details className="rounded-md border bg-background/50 px-2.5 py-2">
-            <summary className="cursor-pointer select-none text-[11px] text-muted-foreground hover:text-foreground">
-              查看背后数学控制方程
-            </summary>
-            <p className="mono mt-1.5 break-words rounded bg-background/80 p-2 text-[11px] text-sky-300">
-              T_e = 1.5 p ψ_f(T_m) i_q ； P_cu = 1.5 R_s(T_w) i_q² ； v_d² + v_q² ≤ (V_dc / √3)²
-            </p>
-          </details>
-        </div>
-
-        <Button size="sm" className="h-9 w-full text-xs" onClick={onNext}>
-          懂原理了，去 ② 透视拆真机 <ArrowRight className="size-3.5" />
-        </Button>
-      </div>
-    </div>
-  );
-}
-
 export default function PrincipleToPracticeHub({
+  visible,
   activeTopicId,
   savedMachines,
   onSelectTopic,
@@ -841,273 +508,152 @@ export default function PrincipleToPracticeHub({
   onOpenSaved,
   onDeleteSaved,
 }: PrincipleToPracticeHubProps) {
-  const [showcaseOpen, setShowcaseOpen] = useState(false);
+  const [collection, setCollection] = useState<"home" | "showcase" | "saved">("home");
   const [filter, setFilter] = useState<ShowcaseFilter>("all");
+  const activeTopic = LEARNING_TOPICS.find((topic) => topic.id === activeTopicId);
+  const screen = activeTopicId ?? collection;
+  const scrollArea = useRef<HTMLDivElement>(null);
+  const backButton = useRef<HTMLButtonElement>(null);
+  const previousScreen = useRef(screen);
 
-  const activeTopic = useMemo(
-    () => (activeTopicId ? LEARNING_TOPICS.find((t) => t.id === activeTopicId) ?? null : null),
-    [activeTopicId],
-  );
+  useLayoutEffect(() => {
+    if (!visible) return;
+    const from = previousScreen.current;
+    previousScreen.current = screen;
+    if (from === screen) return;
+    if (scrollArea.current) scrollArea.current.scrollTop = 0;
+    if (screen === "home") {
+      const trigger = document.getElementById(`studio-open-${from}`);
+      (trigger ?? scrollArea.current)?.focus();
+    } else {
+      backButton.current?.focus({ preventScroll: true });
+    }
+  }, [screen, visible]);
 
-  const visibleShowcase = useMemo(
-    () => (filter === "all" ? SHOWCASE_ITEMS : SHOWCASE_ITEMS.filter((item) => item.group === filter)),
-    [filter],
-  );
-
-  // Sub-View B: Interactive Step 1 Principle Micro-Lab
-  if (activeTopic) {
-    const TopicIcon = activeTopic.icon;
-    return (
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-5xl space-y-4 p-3 sm:p-5">
-          {/* Top 4-Step Progress Stepper */}
-          <div className="surface flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs">
-            <div className="flex items-center gap-2">
-              <Button size="sm" variant="ghost" className="h-7 px-2 text-xs" onClick={() => onSelectTopic(null)}>
-                <ArrowLeft className="size-3.5" /> 返回主题列表
-              </Button>
-              <span className="inline-flex items-center gap-1.5 font-semibold text-foreground">
-                <TopicIcon className="size-4 text-primary" />
-                {activeTopic.title}
-              </span>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-1">
-              <span className="rounded bg-primary px-2 py-0.5 text-[11px] font-semibold text-primary-foreground">
-                ① 交互看原理
-              </span>
-              <span className="text-muted-foreground">→</span>
-              <button
-                type="button"
-                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => onEnterDissect(activeTopic.id)}
-              >
-                ② 透视拆真机
-              </button>
-              <span className="text-muted-foreground">→</span>
-              <button
-                type="button"
-                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => onEnterGuidedBuild(activeTopic.id)}
-              >
-                ③ 从零亲手搭
-              </button>
-              <span className="text-muted-foreground">→</span>
-              <button
-                type="button"
-                className="rounded px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-muted hover:text-foreground"
-                onClick={() => onEnterVerify(activeTopic.id)}
-              >
-                ④ 真物理验收
-              </button>
-            </div>
-          </div>
-
-          <div>
-            <h2 className="text-base font-semibold text-foreground">
-              第一步：先花 30 秒看懂核心物理因果
-            </h2>
-            <p className="mt-0.5 text-xs text-muted-foreground">{activeTopic.question}</p>
-          </div>
-
-          {activeTopic.id === "rocket" && <RocketMicroLab onNext={() => onEnterDissect("rocket")} />}
-          {activeTopic.id === "helicopter" && <HelicopterMicroLab onNext={() => onEnterDissect("helicopter")} />}
-          {activeTopic.id === "rover" && <RoverMicroLab onNext={() => onEnterDissect("rover")} />}
-          {activeTopic.id === "pmsm" && <PmsmMicroLab onNext={() => onEnterDissect("pmsm")} />}
-        </div>
-      </div>
-    );
+  function backToExperiments() {
+    if (activeTopic) onSelectTopic(null);
+    setCollection("home");
   }
 
-  // Sub-View A: Calm 4-Topic Hub + Quiet Power-User Fast Lane
+  const isFeatured = screen === "home" || screen === "rover";
   return (
-    <div className="min-h-0 flex-1 overflow-y-auto">
-      <div className="mx-auto w-full max-w-5xl space-y-5 p-3 sm:p-5">
-        <section aria-labelledby="principle-hub-heading" className="space-y-3">
-          <div>
-            <h2 id="principle-hub-heading" className="flex items-center gap-2 text-base font-semibold text-foreground sm:text-lg">
-              <Sparkles className="size-4 text-primary" />
-              从原理到实操：先看懂物理规律，再亲手把机器造出来
-            </h2>
-            <p className="mt-1 text-xs text-muted-foreground">
-              选一个你感兴趣的机械主题，顺着「① 交互看原理 → ② 透视拆真机 → ③ 从零亲手搭 → ④ 真物理验收」四步走通完整工程闭环。
-            </p>
+    <div ref={scrollArea} hidden={!visible} tabIndex={-1} className="min-h-0 flex-1 overflow-y-auto overscroll-contain focus:outline-none">
+      <div className="studio-labs">
+        {screen !== "home" && (
+          <div className="mb-5 flex items-center justify-between gap-3">
+            <button ref={backButton} type="button" onClick={backToExperiments} className="inline-flex min-h-10 items-center gap-2 text-sm text-muted-foreground hover:text-foreground">
+              <ArrowLeft className="size-4" /> 返回实验室
+            </button>
+            {activeTopic && (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button variant="outline" size="sm">实验步骤 <ChevronDown className="size-3.5" /></Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onSelect={() => onEnterDissect(activeTopic.id)}>拆看结构</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onEnterGuidedBuild(activeTopic.id)}>动手拼装</DropdownMenuItem>
+                  <DropdownMenuItem onSelect={() => onEnterVerify(activeTopic.id)}>运行仿真</DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            )}
           </div>
+        )}
 
-          {/* 4 Core Learning Topic Cards */}
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {LEARNING_TOPICS.map((topic) => {
-              const Icon = topic.icon;
-              return (
-                <div
-                  key={topic.id}
-                  className={`surface flex flex-col justify-between gap-3 p-4 ${topic.accentCls}`}
-                >
-                  <div className="space-y-1.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="inline-flex items-center gap-1 rounded bg-background/80 px-2 py-0.5 text-[11px] font-medium text-primary">
-                        <Icon className="size-3.5" /> {topic.badge}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground">4 步完整路线</span>
-                    </div>
-                    <h3 className="text-base font-semibold text-foreground">{topic.title}</h3>
-                    <p className="text-xs leading-relaxed text-muted-foreground">{topic.question}</p>
-                    <p className="rounded bg-background/50 px-2 py-1 text-[11px] text-foreground/85">
-                      {topic.routeSummary}
-                    </p>
-                  </div>
+        <div hidden={!isFeatured}>
+          <RoverInclineLab onNext={(drivenWheels) => onEnterDissect("rover", drivenWheels)} />
+        </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                    <Button size="sm" className="h-8 flex-1 text-xs" onClick={() => onSelectTopic(topic.id)}>
-                      从原理开始学 <ArrowRight className="size-3.5" />
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2 text-xs"
-                      onClick={() => onEnterDissect(topic.id)}
-                    >
-                      <Eye className="size-3.5" /> 拆机
-                    </Button>
-                    {topic.labId && (
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-8 px-2 text-xs"
-                        onClick={() => onEnterGuidedBuild(topic.id)}
-                      >
-                        <Blocks className="size-3.5" /> 从0搭
-                      </Button>
-                    )}
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-8 px-2 text-xs"
-                      onClick={() => onEnterVerify(topic.id)}
-                    >
-                      <Play className="size-3.5" /> 试车
-                    </Button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-
-        {/* Quiet Power-User Fast Lane */}
-        <section aria-label="老手自由创造快捷入口" className="surface space-y-3 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="space-y-0.5">
-              <p className="text-xs font-semibold text-foreground">已经是老手，想跳过原理直接动手？</p>
-              <p className="text-[11px] text-muted-foreground">
-                随时开启 0 件空白画布自由创造，或直接从 9 套成品样机库（含东方明珠、机械臂、四连杆、龙门铣床）切入拆改。
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button size="sm" variant="outline" className="h-8 text-xs" onClick={onStartBlank}>
-                <Plus className="size-3.5" /> 0件空白画布
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                className="h-8 text-xs"
-                aria-expanded={showcaseOpen}
-                onClick={() => setShowcaseOpen((v) => !v)}
-              >
-                <Compass className="size-3.5" />
-                {showcaseOpen ? "收起样机库" : `展开全部 ${SHOWCASE_ITEMS.length} 套样机`}
-                {showcaseOpen ? <ChevronUp className="size-3.5" /> : <ChevronDown className="size-3.5" />}
-              </Button>
-            </div>
-          </div>
-
-          {showcaseOpen && (
-            <div className="space-y-3 border-t pt-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-semibold text-foreground">全部成品样机库</span>
-                <div role="tablist" aria-label="按类别筛选成品样机" className="flex flex-wrap gap-1 rounded-md border bg-background/60 p-0.5">
-                  {SHOWCASE_FILTERS.map((f) => (
-                    <button
-                      key={f.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={filter === f.id}
-                      onClick={() => setFilter(f.id)}
-                      className={`rounded px-2 py-1 text-[11px] font-medium transition-colors ${
-                        filter === f.id
-                          ? "bg-primary text-primary-foreground"
-                          : "text-muted-foreground hover:text-foreground"
-                      }`}
-                    >
-                      {f.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
-                {visibleShowcase.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <div key={item.id} className="flex flex-col justify-between gap-2 rounded-md border bg-background/50 p-3">
-                      <div className="space-y-1">
-                        <div className="flex items-center justify-between gap-1.5">
-                          <span className="inline-flex items-center gap-1 rounded bg-primary/15 px-1.5 py-0.5 text-[10px] font-medium text-primary">
-                            <Icon className="size-3" /> {item.badge}
-                          </span>
-                          <span className="text-[10px] text-muted-foreground">{item.domain}</span>
-                        </div>
-                        <h3 className="text-xs font-semibold text-foreground">{item.title}</h3>
-                        <p className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground">{item.summary}</p>
-                      </div>
-                      <div className="grid grid-cols-2 gap-1.5">
-                        <Button size="sm" className="h-7 px-2 text-xs" onClick={() => onLoadShowcase(item.id, "simulate")}>
-                          <Play className="size-3" /> 运行物理
-                        </Button>
-                        <Button size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => onLoadShowcase(item.id, "build")}>
-                          拆解改装
-                        </Button>
-                      </div>
-                    </div>
-                  );
-                })}
+        {screen === "home" && (
+          <section aria-labelledby="more-experiments" className="studio-experiments">
+            <div className="studio-labs__section-head">
+              <h2 id="more-experiments">更多实验</h2>
+              <div className="studio-labs__links">
+                <button id="studio-open-showcase" type="button" onClick={() => setCollection("showcase")}>
+                  <Blocks size={16} /> 样机库
+                </button>
+                {savedMachines.length > 0 && (
+                  <button id="studio-open-saved" type="button" onClick={() => setCollection("saved")}>
+                    <FolderOpen size={16} /> 我的作品
+                  </button>
+                )}
+                <button type="button" onClick={onStartBlank}>
+                  <Plus size={17} /> 空白画布
+                </button>
               </div>
             </div>
-          )}
-        </section>
-
-        {/* Saved Local Machines (compact row when present) */}
-        {savedMachines.length > 0 && (
-          <section aria-labelledby="saved-machines-heading" className="space-y-2">
-            <h3 id="saved-machines-heading" className="text-xs font-semibold text-muted-foreground">
-              我的本地已存作品 ({savedMachines.length})
-            </h3>
-            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-              {savedMachines.map((m) => (
-                <div key={m.id} className="surface flex items-center justify-between gap-2 px-3 py-2">
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-foreground">{m.name}</p>
-                    <p className="text-[11px] text-muted-foreground">{m.nodes.length} 个零件</p>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    <Button size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => onOpenSaved(m.id, "build")}>
-                      <Blocks className="size-3" /> 拼装
-                    </Button>
-                    <Button size="sm" className="h-7 px-2 text-[11px]" onClick={() => onOpenSaved(m.id, "simulate")}>
-                      <Play className="size-3" /> 仿真
-                    </Button>
-                    <button
-                      type="button"
-                      aria-label={`删除 ${m.name}`}
-                      className="rounded p-1 text-muted-foreground hover:bg-destructive/15 hover:text-destructive"
-                      onClick={() => onDeleteSaved(m.id)}
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
-                  </div>
-                </div>
+            <div className="studio-experiments__grid">
+              {LEARNING_TOPICS.map((topic) => topic.id !== "rover" && (
+                <button key={topic.id} id={`studio-open-${topic.id}`} type="button" aria-label={topic.title} onClick={() => onSelectTopic(topic.id)}
+                  className="studio-experiment">
+                  <img src={`${import.meta.env.BASE_URL}studio/${topic.id}.webp`} alt="" />
+                  <span className="studio-experiment__topic"><topic.icon size={16} />{topicLabels[topic.id]}</span>
+                  <span className="studio-experiment__title">{topic.title}</span>
+                  <span className="studio-experiment__open"><ArrowUpRight size={19} /></span>
+                </button>
               ))}
             </div>
+          </section>
+        )}
+
+        {activeTopic?.id === "pmsm" && <ServoBacklashLab onNext={() => onEnterDissect("pmsm")} />}
+
+        {activeTopic && activeTopic.id !== "rover" && activeTopic.id !== "pmsm" && (
+          <section aria-labelledby="topic-title" className="studio-labs__topic">
+            <header>
+              <img src={`${import.meta.env.BASE_URL}studio/${activeTopic.id}.webp`} alt="" />
+              <h2 id="topic-title">{activeTopic.title}</h2>
+              <p>{activeTopic.question}</p>
+            </header>
+            {activeTopic.id === "rocket" && <RocketMicroLab onNext={() => onEnterDissect("rocket")} />}
+            {activeTopic.id === "helicopter" && <HelicopterMicroLab onNext={() => onEnterDissect("helicopter")} />}
+          </section>
+        )}
+
+        {screen === "showcase" && (
+          <section aria-labelledby="showcase-heading">
+            <h2 id="showcase-heading" className="flex items-center gap-3 text-3xl font-semibold"><Compass className="text-primary" />样机库</h2>
+            <div role="group" aria-label="按类别筛选样机" className="my-5 grid grid-cols-2 gap-1.5 sm:flex">
+              {SHOWCASE_FILTERS.map((f) => (
+                <Button key={f.id} size="sm" variant={filter === f.id ? "secondary" : "ghost"} aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>
+                  {f.label}
+                </Button>
+              ))}
+            </div>
+            <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {SHOWCASE_ITEMS.filter((item) => filter === "all" || item.group === filter).map((item) => (
+                <article key={item.id} className="surface flex min-w-0 flex-col overflow-hidden">
+                  <img src={`${import.meta.env.BASE_URL}studio/${item.cover}.webp`} alt="" className="aspect-[2.1] w-full object-cover" loading="lazy" />
+                  <div className="flex flex-1 flex-col p-5">
+                    <h3 className="flex items-start gap-2 text-base font-semibold"><item.icon className="mt-0.5 size-[18px] shrink-0 text-primary" />{item.title}</h3>
+                    <p className="mb-5 mt-2 flex-1 text-[13px] leading-relaxed text-muted-foreground">{item.summary}</p>
+                    <div className="flex flex-wrap gap-2">
+                      <Button size="sm" variant="secondary" onClick={() => onLoadShowcase(item.id, "build")}><Blocks /> 拆解改装</Button>
+                      <Button size="sm" variant="ghost" onClick={() => onLoadShowcase(item.id, "simulate")}><Play /> 运行仿真</Button>
+                    </div>
+                  </div>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
+
+        {screen === "saved" && (
+          <section aria-labelledby="saved-machines-heading">
+            <h2 id="saved-machines-heading" className="mb-5 text-2xl font-semibold tracking-tight">我的作品</h2>
+            {savedMachines.length === 0 && <p className="text-sm text-muted-foreground">本机暂无已保存的作品。</p>}
+            {savedMachines.map((machine) => (
+              <div key={machine.id} className="flex flex-wrap items-center justify-between gap-3 border-t py-3">
+                <div className="min-w-0">
+                  <h3 className="break-words font-semibold">{machine.name}</h3>
+                  <p className="text-xs text-muted-foreground">{machine.nodes.length} 个零件</p>
+                </div>
+                <div className="flex items-center gap-1">
+                  <Button size="sm" variant="secondary" onClick={() => onOpenSaved(machine.id, "build")}><Blocks /> 拼装</Button>
+                  <Button size="sm" variant="ghost" onClick={() => onOpenSaved(machine.id, "simulate")}><Play /> 仿真</Button>
+                  <Button size="icon-sm" variant="ghost" aria-label={`删除 ${machine.name}`} onClick={() => onDeleteSaved(machine.id)}><Trash2 /></Button>
+                </div>
+              </div>
+            ))}
           </section>
         )}
       </div>

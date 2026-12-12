@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { RoomEnvironment } from "three/examples/jsm/environments/RoomEnvironment.js";
 import {
   frameToMatrixMm,
   solveArticulatedAssembly,
@@ -38,6 +39,7 @@ export interface SandboxViewport3DProps {
   showLabels: boolean;
   worldTargets: readonly WorldTargetStatus[];
   fitRequestToken: number;
+  interactionHint?: string;
   onSelectNode: (nodeId: string) => void;
   onSnapBlock: (parentNodeId: string, parentMountId: string) => void;
   onHoverSnapChange?: (label: string) => void;
@@ -80,6 +82,7 @@ export default function SandboxViewport3D({
   showLabels,
   worldTargets,
   fitRequestToken,
+  interactionHint,
   onSelectNode,
   onSnapBlock,
   onHoverSnapChange,
@@ -340,7 +343,18 @@ export default function SandboxViewport3D({
     }
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x0f1716);
+    scene.background = new THREE.Color(0x13171e);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    let reflection: THREE.WebGLRenderTarget | undefined;
+    if (renderer.extensions.has("EXT_color_buffer_float")) {
+      const room = new RoomEnvironment(), generator = new THREE.PMREMGenerator(renderer);
+      try {
+        reflection = generator.fromScene(room, 0.03, 0.1, 100, { size: 64 });
+        scene.environment = reflection.texture;
+        scene.environmentRotation.x = Math.PI / 2;
+        scene.environmentIntensity = 0.48;
+      } finally { room.dispose(); generator.dispose(); }
+    }
 
     const camera = new THREE.PerspectiveCamera(40, 1.5, 2, 20_000);
     camera.up.set(0, 0, 1);
@@ -384,18 +398,24 @@ export default function SandboxViewport3D({
     controls.maxDistance = 6500;
     controls.update();
 
-    scene.add(new THREE.HemisphereLight(0xf3fffc, 0x3a4e46, 1.65));
-    const sun = new THREE.DirectionalLight(0xfffdf2, 1.9);
+    scene.add(new THREE.HemisphereLight(0xf4f7ff, 0x45516a, 1.15));
+    const sun = new THREE.DirectionalLight(0xfff5e9, 2.1);
     sun.position.set(450, -520, 780);
     sun.castShadow = true;
+    Object.assign(sun.shadow.camera, { left: -400, right: 400, top: 400, bottom: -400, far: 2200 });
+    sun.shadow.camera.updateProjectionMatrix();
+    sun.shadow.mapSize.set(1024, 1024);
+    sun.shadow.normalBias = 0.65;
     scene.add(sun);
-    const fill = new THREE.DirectionalLight(0xbbe8dc, 0.9);
+    const fill = new THREE.DirectionalLight(0xb5d3ff, 1.4);
     fill.position.set(-480, 460, 320);
     scene.add(fill);
 
-    const grid = new THREE.GridHelper(1400, 28, 0x355348, 0x1a2b25);
+    const grid = new THREE.GridHelper(1400, 28, 0x485976, 0x283140);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -18;
+    grid.renderOrder = -1;
+    grid.material.depthWrite = false;
     scene.add(grid);
 
     const partsGroup = new THREE.Group();
@@ -470,6 +490,14 @@ export default function SandboxViewport3D({
         const bw = btn.offsetWidth || 88;
         const bh = btn.offsetHeight || 20;
         const x = clamp(ax - bw / 2, 4, Math.max(4, w - bw - 4));
+        const callout = isSel && explodePctRef.current < 4 && ay > bh + 50 && ax > 0 && ax < w;
+        btn.classList.toggle("part-callout", callout);
+        if (callout) {
+          btn.style.setProperty("--anchor", `${ax - x}px`);
+          btn.style.left = `${x}px`;
+          btn.style.top = `${ay - bh - 46}px`;
+          continue;
+        }
         let y = clamp(ay - bh / 2, 4, Math.max(4, h - bh - 4));
         let fits = true;
         for (const step of [0, -1, 1, -2, 2, -3, 3]) {
@@ -606,9 +634,19 @@ export default function SandboxViewport3D({
       if (box.isEmpty()) return;
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
-      const span = Math.max(size.x, size.y, size.z, 220);
+      // Fit the eight corners in perspective, including the nearer edge of a wide chassis.
+      const view = new THREE.Vector3(0.95, -1.35, 0.85).normalize();
+      const right = new THREE.Vector3().crossVectors(camera.up, view).normalize();
+      const up = new THREE.Vector3().crossVectors(view, right);
+      const slope = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV() / 2));
+      let distance = controls.minDistance;
+      for (const x of [-0.5, 0.5]) for (const y of [-0.5, 0.5]) for (const z of [-0.5, 0.5]) {
+        const corner = new THREE.Vector3(x, y, z).multiply(size);
+        const halfHeight = Math.max(Math.abs(corner.dot(up)), Math.abs(corner.dot(right)) / camera.aspect);
+        distance = Math.max(distance, corner.dot(view) + 1.16 * halfHeight / slope);
+      }
       controls.target.copy(center);
-      camera.position.set(center.x + span * 0.95, center.y - span * 1.35, center.z + span * 0.85);
+      camera.position.copy(center).addScaledVector(view, distance);
       camera.updateProjectionMatrix();
       controls.update();
       paint();
@@ -619,6 +657,7 @@ export default function SandboxViewport3D({
       const h = container.clientHeight;
       if (!w || !h) return;
       camera.aspect = w / h;
+      camera.zoom = Math.min(1, camera.aspect / 1.14);
       camera.updateProjectionMatrix();
       renderer.setSize(w, h, false);
       paint();
@@ -822,6 +861,8 @@ export default function SandboxViewport3D({
       (tcpMarker.material as THREE.Material).dispose();
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
+      sun.shadow.dispose();
+      reflection?.dispose();
       labelsOverlay.innerHTML = "";
       targetsOverlay.innerHTML = "";
       tipBadgeEl.remove();
@@ -901,11 +942,14 @@ export default function SandboxViewport3D({
 
       const pill = document.createElement("button");
       pill.type = "button";
-      pill.textContent = node.label;
-      pill.className = `pointer-events-auto absolute max-w-36 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium shadow-sm transition-colors ${
+      const label = document.createElement("span");
+      label.className = "block truncate";
+      label.textContent = node.label;
+      pill.append(label);
+      pill.className = `pointer-events-auto absolute max-w-36 rounded border px-1.5 py-0.5 text-[11px] font-medium shadow-sm transition-colors ${
         isSel
           ? "border-primary bg-primary text-primary-foreground"
-          : "border-[#4b6a5d] bg-[#12201b]/90 text-[#e6f3ea] hover:border-primary"
+          : "border-[#586271] bg-[#151922]/90 text-[#e9edf3] hover:border-primary"
       }`;
       pill.onclick = () => onSelectRef.current(node.path);
       ctx.labelsOverlay.append(pill);
@@ -1190,10 +1234,13 @@ export default function SandboxViewport3D({
   ]);
 
   return (
-    <div className="relative h-full min-h-[16rem] w-full overflow-hidden rounded-lg border bg-[#0f1716]">
+    <div className="relative h-full min-h-0 w-full overflow-hidden rounded-lg border bg-[#13171e]">
       <div ref={hostRef} className="h-full w-full" />
-      <div className="pointer-events-none absolute bottom-2 left-2.5 z-10 rounded-full border border-white/10 bg-[#0b1312]/80 px-2.5 py-1 text-[10px] text-muted-foreground backdrop-blur">
-        左键旋转 · 右键平移 · 滚轮缩放 · 点击零件选中
+      <div className="pointer-events-none absolute bottom-2 left-2.5 z-10 rounded-full border border-white/10 bg-background/80 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
+        {interactionHint ?? <>
+          <span className="hidden lg:inline">左键旋转 · 右键平移 · 滚轮缩放 · 点击选中</span>
+          <span className="lg:hidden">拖动旋转 · 双指缩放 · 点选零件</span>
+        </>}
       </div>
     </div>
   );

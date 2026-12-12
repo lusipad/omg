@@ -21,9 +21,9 @@ export interface ModuleSceneProps {
   className?: string;
 }
 
-const ACCENT = 0x5eead4; // 薄荷绿强调色
-const ACCENT_CSS = '#5eead4';
-const BG_COLOR = '#0c111c';
+const ACCENT = 0xff7438;
+const ACCENT_CSS = 'hsl(var(--primary))';
+const BG_COLOR = '#101318';
 const DPR_CAP = 2;
 
 const MODULE_LABEL: Record<ModuleKey, string> = {
@@ -170,7 +170,7 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
   const bedMat = ctx.mat(0x465463, { metalness: 0.45, roughness: 0.5 });
   const steelMat = ctx.mat(0x8a97a6, { metalness: 0.65, roughness: 0.35 });
   const screwMat = ctx.mat(0xb8c4d0, { metalness: 0.8, roughness: 0.25 });
-  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x0b3a32 });
+  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
 
   // 床身与床脚
   const bed = box(ctx, len + 0.7, 0.2, 0.95, bedMat);
@@ -261,7 +261,7 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   const root = new THREE.Group();
   const baseMat = ctx.mat(0x2b3442, { metalness: 0.5, roughness: 0.5 });
   const housingMat = ctx.mat(0x8a97a6, { metalness: 0.65, roughness: 0.35 });
-  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x0b3a32 });
+  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
   const payloadMat = ctx.mat(0xd8b36a, { metalness: 0.2, roughness: 0.6 });
 
   // 基座
@@ -353,7 +353,7 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
   const rubberMat = ctx.mat(0x1a1f26, { metalness: 0.05, roughness: 0.9 });
   const steelMat = ctx.mat(0x8a97a6, { metalness: 0.65, roughness: 0.35 });
   const baseMat = ctx.mat(0x2b3442, { metalness: 0.5, roughness: 0.5 });
-  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x0b3a32 });
+  const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
 
   // 轮组（轮胎 + 胎面 + 轮毂 + 辐条），绕车轴（Z 轴）转动
   const wheel = new THREE.Group();
@@ -455,12 +455,12 @@ interface SceneSession {
 
 const buttonStyle = (active: boolean): React.CSSProperties => ({
   pointerEvents: 'auto',
-  padding: '6px 12px',
+  padding: '8px 10px',
   fontSize: 12,
   lineHeight: '16px',
-  color: active ? '#06231d' : ACCENT_CSS,
-  background: active ? ACCENT_CSS : 'rgba(12, 17, 28, 0.72)',
-  border: `1px solid ${ACCENT_CSS}`,
+  color: active ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
+  background: active ? ACCENT_CSS : 'hsl(var(--card) / .9)',
+  border: '1px solid hsl(var(--input))',
   borderRadius: 6,
   cursor: 'pointer',
   backdropFilter: 'blur(4px)',
@@ -536,7 +536,7 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     scene.add(rim);
 
     // --- 网格地面与接影平面 ---
-    const grid = new THREE.GridHelper(24, 48, 0x2dd4bf, 0x1c2736);
+    const grid = new THREE.GridHelper(24, 48, 0x737b89, 0x373d47);
     const gridMat = grid.material as THREE.Material;
     gridMat.transparent = true;
     gridMat.opacity = 0.35;
@@ -667,10 +667,8 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
       style={{
         position: 'relative',
         width: '100%',
-        height: '100%',
         minHeight: 320,
         overflow: 'hidden',
-        borderRadius: 8,
         background: BG_COLOR,
       }}
     >
@@ -711,8 +709,8 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
               lineHeight: '16px',
               whiteSpace: 'nowrap',
               color: ACCENT_CSS,
-              background: 'rgba(12, 17, 28, 0.78)',
-              border: `1px solid rgba(94, 234, 212, 0.45)`,
+              background: 'hsl(var(--background) / .85)',
+              border: '1px solid hsl(var(--primary) / .45)',
               borderRadius: 4,
             }}
           />
@@ -724,21 +722,22 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
               left: 12,
               top: 12,
               pointerEvents: 'none',
-              padding: '8px 12px',
-              color: '#c8d6e5',
-              background: 'rgba(12, 17, 28, 0.72)',
+              padding: '6px 10px',
+              color: 'hsl(var(--foreground))',
+              maxWidth: 'calc(100% - 24px)',
+              background: 'hsl(var(--background) / .72)',
               border: '1px solid rgba(148, 163, 184, 0.18)',
               borderRadius: 6,
               backdropFilter: 'blur(4px)',
             }}
           >
-            <div style={{ fontSize: 13, fontWeight: 600, color: ACCENT_CSS, marginBottom: 4 }}>{title}</div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: ACCENT_CSS, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</div>
             {specLines(moduleKey, configuration ?? {}).map((line) => (
-              <div key={line} style={{ fontSize: 11, lineHeight: '17px' }}>
+              <div key={line} style={{ fontSize: 11, lineHeight: '16px' }}>
                 {line}
               </div>
             ))}
-            <div style={{ fontSize: 10, lineHeight: '15px', color: '#64748b', marginTop: 4 }}>
+            <div style={{ fontSize: 11, lineHeight: '16px', color: 'hsl(var(--muted-foreground))', marginTop: 4 }}>
               参数化示意模型 · 非制造级 CAD
             </div>
           </div>

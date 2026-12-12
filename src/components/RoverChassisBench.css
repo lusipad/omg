@@ -1,0 +1,14 @@
+.chassis-bench__wheels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.chassis-bench__wheels button { flex-direction: row; gap: 8px; }
+.chassis-bench__wheels small { display: block; margin-top: 3px; }
+.chassis-bench__switch { background: hsl(var(--secondary)); }
+.chassis-bench__run { min-width: 126px; }
+
+@media (max-width: 1160px) and (min-width: 901px), (max-width: 490px) {
+  .chassis-bench__wheels svg { display: none; }
+  .chassis-bench__run { min-width: 102px; }
+}
+@media (max-width: 360px) {
+  .chassis-bench__wheels small { font-size: 10px; }
+  .chassis-bench__switch { padding-inline: 8px; }
+}

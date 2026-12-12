@@ -17,7 +17,7 @@ import { evaluateSystemReadiness, upsertTwinSystem } from "@contracts/system-twi
 import { decodeImportUtf8, parseImportText } from "@contracts/workbench-import";
 import { miloBomSource, so101BomSource } from "./bom-sources";
 
-export type StudioBenchKind = Exclude<StudioExampleKind, "physics">;
+export type StudioBenchKind = Exclude<StudioExampleKind, "physics" | "motion-replay">;
 export interface LoadedStudioExample { workspace: TwinWorkspace; plan?: MiloMotionPlan }
 export const miloPocketPath = "machines/milo-v1-5/circular-pocket.nc";
 async function readStudioExampleText(url: string, signal: AbortSignal) {
