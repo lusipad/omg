@@ -3,6 +3,7 @@
 .chassis-bench__wheels small { display: block; margin-top: 3px; }
 .chassis-bench__switch { background: hsl(var(--secondary)); }
 .chassis-bench__run { min-width: 126px; }
+.chassis-bench__warn { flex-basis: 100%; margin: 4px 0 0; color: #ffd186; font-size: 12px; line-height: 1.5; }
 
 @media (max-width: 1160px) and (min-width: 901px), (max-width: 490px) {
   .chassis-bench__wheels svg { display: none; }

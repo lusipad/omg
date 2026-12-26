@@ -23,6 +23,8 @@ export function prepareContourTrial(current: TwinWorkspace, sample: TwinWorkspac
   let note: string;
   if (key) {
     note = existing && key === mount.mounts[0].motorKey ? "本次试用沿用当前工程 X 轴实际安装的电机修订。" : "本次试用采用设备库中唯一匹配的自组电机修订。";
+  } else if (existing && !mount.requiresUpgrade && !mount.commonMotorKey) {
+    note = "本次试用保留各轴已安装的电机修订，请在三轴装机中核对。";
   } else if (candidates.length) {
     note = "请在三轴安装区核对并选择要使用的电机修订。";
   } else if (existing || hasUserMotors) {

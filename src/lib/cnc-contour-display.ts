@@ -1,15 +1,21 @@
-import { MILO_STOCK, MILO_TOOL_DIAMETER_MM } from "@contracts/milo-stock";
+import { MILO_STOCK, type StockGeometry } from "@contracts/milo-stock";
+import { CUTTING_TOOLS } from "@contracts/machining-spec";
 import type { MiloVec3 } from "@contracts/milo-motion";
 import type { CncContourResult, CncContourSample } from "./cnc-contour-runtime";
 
 export const commandColor = "#7bd8ff", feedbackColor = "#ffbc68";
 export type ContourFocus = "workpiece" | "cut";
 export interface ContourBounds { min: MiloVec3; max: MiloVec3 }
+// 工艺库平底刀的外露长度固定，刀径仅决定切削包络。
+export function cutterProfile(diameterMm: number) {
+  const tool = CUTTING_TOOLS.find(t => t.diameterMm === diameterMm);
+  return { radius: diameterMm / 2, fluteMm: tool?.fluteMm ?? 6.5, shankRadius: (tool?.shankMm ?? 8) / 2, stickoutMm: 16 };
+}
 export function fixedReading(value: number, digits = 3) {
   return (Math.abs(value) < .5 * 10 ** -digits ? 0 : value).toFixed(digits);
 }
 
-export function traceBounds(samples: readonly CncContourSample[], focus: ContourFocus): ContourBounds {
+export function traceBounds(samples: readonly CncContourSample[], focus: ContourFocus, stock: StockGeometry = MILO_STOCK): ContourBounds {
   const min: MiloVec3 = [Infinity, Infinity, Infinity], max: MiloVec3 = [-Infinity, -Infinity, -Infinity];
   for (const sample of samples) {
     for (const point of [sample.commandMm, sample.actualMm]) {
@@ -18,10 +24,10 @@ export function traceBounds(samples: readonly CncContourSample[], focus: Contour
     }
   }
   if (focus === "workpiece" || !Number.isFinite(min[0])) {
-    min[0] = Math.min(0, min[0]); min[1] = Math.min(0, min[1]); min[2] = Math.min(-MILO_STOCK.thicknessMm, min[2]);
-    max[0] = Math.max(MILO_STOCK.widthMm, max[0]); max[1] = Math.max(MILO_STOCK.heightMm, max[1]); max[2] = Math.max(3, max[2]);
+    min[0] = Math.min(0, min[0]); min[1] = Math.min(0, min[1]); min[2] = Math.min(-stock.thicknessMm, min[2]);
+    max[0] = Math.max(stock.widthMm, max[0]); max[1] = Math.max(stock.heightMm, max[1]); max[2] = Math.max(3, max[2]);
   }
-  const margin = MILO_TOOL_DIAMETER_MM * .75;
+  const margin = stock.toolDiameterMm * .75;
   return { min: [min[0] - margin, min[1] - margin, min[2] - 1], max: [max[0] + margin, max[1] + margin, max[2] + 8] };
 }
 

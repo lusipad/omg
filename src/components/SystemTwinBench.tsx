@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Activity, Cable, CheckCircle2, ChevronDown, Code, CopyPlus, Download, FolderInput, Layers, Pause, Play, RefreshCw, Save, ShieldAlert, SlidersHorizontal, Wrench } from "lucide-react";
 import { Link } from "react-router";
 import {
@@ -43,6 +43,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { downloadBlob, downloadFile } from "@/lib/download";
 import { exportSystemTwinArchive } from "@/lib/system-twin-export";
 import { runSystemTwin } from "@/lib/system-twin-runtime";
+import { nearestSample } from "@/lib/axis-response";
+import "./AxisWorkbench.css";
 
 const ArticulatedAssemblyViewport = lazy(() => import("./ArticulatedAssemblyViewport"));
 
@@ -102,6 +104,18 @@ function tryInitialDraft(workspace: TwinWorkspace): TwinSystemAssembly | null {
   }
 }
 
+function summarizeSystemDraft(sys: TwinSystemAssembly): string {
+  const axes = sys.axes
+    .map((a) => {
+      const ctrl = sys.controllers.find((c) => c.axisId === a.id);
+      return `${a.name} ${ctrl?.targetMm ?? 0}mm @ ${ctrl?.cruiseVelocityMmS ?? 0}mm/s`;
+    })
+    .join(" · ");
+  const lim = sys.sensors[0]?.triggerPositionMm;
+  const diFilter = sys.diChannels[0]?.filterMs;
+  return [axes, lim !== undefined ? `限位 ${lim}mm` : null, diFilter !== undefined ? `滤波 ${diFilter}ms` : null].filter(Boolean).join(" · ");
+}
+
 export default function SystemTwinBench({ workspace, system, trial = false, onTrialReady, onSave }: Props) {
   const [draft, setDraft] = useState<TwinSystemAssembly | null>(() => system ?? tryInitialDraft(workspace));
   const [iniText, setIniText] = useState("");
@@ -112,6 +126,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState("");
   const [trace, setTrace] = useState<RuntimeTrace | null>(null);
+  const [traceMeta, setTraceMeta] = useState<{ signature: string; summary: string } | null>(null);
   const [frameIndex, setFrameIndex] = useState(0);
   const [playing, setPlaying] = useState(false);
   const [selectedAxisIndex, setSelectedAxisIndex] = useState(0);
@@ -127,6 +142,8 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
   const runAbort = useRef<AbortController | null>(null);
   const autoRanId = useRef<string | null>(null);
   const inspectorRef = useRef<HTMLElement | null>(null);
+  const runRef = useRef<HTMLElement | null>(null);
+  const plotRef = useRef<HTMLElement | null>(null);
 
   const drives = useMemo(() => workspace.packages.filter((p) => hasServoRole(p, "drive")), [workspace.packages]);
   const motors = useMemo(() => workspace.packages.filter((p) => hasServoRole(p, "motor")), [workspace.packages]);
@@ -254,7 +271,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
         packages: workspace.packages.map((p) => (packageKey(p) === item.pkgKey ? updatedPkg : p)),
       });
       autoRanId.current = null;
-      setTrace(null);
+      clearResponse();
       onSave(draft, nextWorkspace);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "补全待确认参数失败。");
@@ -273,26 +290,33 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
         packages: workspace.packages.map((p) => (packageKey(p) === item.pkgKey ? updatedPkg : p)),
       });
       autoRanId.current = null;
-      setTrace(null);
+      clearResponse();
       onSave(draft, nextWorkspace);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "应用选件候选失败。");
     }
   }
 
-  useEffect(() => () => { runAbort.current?.abort(); }, []);
+  useEffect(() => () => { runAbort.current?.abort(); }, [draft, workspace]);
 
-  useEffect(() => {
-    onTrialReady?.(Boolean(readiness?.ready));
-  }, [onTrialReady, readiness?.ready]);
+  const unapplied = trial && JSON.stringify(draft) !== JSON.stringify(system);
+  useLayoutEffect(() => {
+    onTrialReady?.(Boolean(readiness?.ready && !unapplied && !running));
+  }, [onTrialReady, readiness?.ready, unapplied, running]);
+
+  const draftSignature = useMemo(() => (draft ? JSON.stringify(draft) : ""), [draft]);
+  const isTraceStale = Boolean(trace && traceMeta && traceMeta.signature !== draftSignature);
 
   useEffect(() => {
     if (!draft || !readiness?.ready || autoRanId.current === draft.id) return;
     const controller = new AbortController();
+    const runSig = JSON.stringify(draft);
+    const runSummary = summarizeSystemDraft(draft);
     void runSystemTwin(workspace, draft, controller.signal).then((nextTrace) => {
       if (!controller.signal.aborted) {
         autoRanId.current = draft.id;
         setTrace(nextTrace);
+        setTraceMeta({ signature: runSig, summary: runSummary });
         setFrameIndex(nextTrace.frames.length - 1);
       }
     }).catch((cause) => {
@@ -317,6 +341,20 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
     return () => window.clearInterval(timer);
   }, [playing, trace]);
 
+  function clearResponse() {
+    setPlaying(false);
+    setTrace(null);
+    setTraceMeta(null);
+    setPrimaryComparison(null);
+    setReverifyComparison(null);
+  }
+
+  function markTraceStale() {
+    setPlaying(false);
+    setPrimaryComparison(null);
+    setReverifyComparison(null);
+  }
+
   function regenerateDraft(useLinuxCnc: boolean) {
     setError("");
     try {
@@ -326,7 +364,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
         ...(useLinuxCnc ? { iniText, halText } : { defaultTriggerPositionMm: 16 }),
       });
       setDraft(generated);
-      setTrace(null);
+      clearResponse();
       setFrameIndex(0);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "无法从当前工程设备生成系统草案。");
@@ -341,16 +379,20 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
     const controller = new AbortController();
     runAbort.current = controller;
     setRunning(true);
+    const runSig = JSON.stringify(draft);
+    const runSummary = summarizeSystemDraft(draft);
     try {
       const nextTrace = await runSystemTwin(workspace, draft, controller.signal);
+      if (controller.signal.aborted) return;
       setTrace(nextTrace);
+      setTraceMeta({ signature: runSig, summary: runSummary });
       setFrameIndex(nextTrace.frames.length - 1);
     } catch (cause) {
       if ((cause as { name?: string })?.name !== "AbortError") {
         setError(cause instanceof Error ? cause.message : "机电控闭环仿真失败。");
       }
     } finally {
-      setRunning(false);
+      if (runAbort.current === controller) setRunning(false);
     }
   }
 
@@ -384,7 +426,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
         originMm: [0, (nextIdx - 1) * 60, 0],
       });
       setDraft(next);
-      setTrace(null);
+      clearResponse();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "复用单轴子系统失败。");
     }
@@ -401,7 +443,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
       if (!starterSys) throw new Error("标准模板缺少闭环系统定义。");
       const mergedWs = starterWs.packages.reduce(installPackage, workspace);
       setDraft(starterSys);
-      setTrace(null);
+      clearResponse();
       onSave(starterSys, mergedWs);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "载入跨品牌标准闭环模板失败。");
@@ -417,29 +459,37 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
 
   if (!draft) {
     return (
-      <section className="surface space-y-4 p-5" aria-label="机电控闭环系统装配">
-        <div className="space-y-1">
-          <h2 className="text-lg font-semibold">搭建机电控闭环系统</h2>
-          <p className="text-sm leading-relaxed text-muted-foreground">
-            系统闭环需要绑定伺服驱动器、伺服电机、滚珠丝杠与移动工作台设备包（可选配限位开关与 DI 模块）。当前工程尚缺少成套驱动与进给器件，可直接载入跨品牌标准套件立即开始。
-          </p>
+      <section className="surface grid min-w-0 overflow-hidden md:grid-cols-[1.4fr_1fr]" aria-label="机电控闭环系统装配">
+        <div className="min-w-0 space-y-5 p-5 md:p-8">
+          <div className="space-y-2">
+            <h2 className="text-xl font-semibold">搭建机电控闭环系统</h2>
+            <p className="max-w-lg text-sm leading-6 text-muted-foreground">
+              需要驱动器、电机、丝杠和工作台。补齐器件后可接入限位开关与数字量输入模块，观察限位触发后的制动距离。
+            </p>
+          </div>
+          <div className="space-y-2">
+            <h3 className="text-[13px] font-medium">从标准套件开始</h3>
+            <p className="text-xs leading-5 text-muted-foreground">将台达伺服、THK 丝杠和汇川 GL10 等设备及闭环系统写入当前工程。</p>
+            <Button className="h-10" disabled={loadingStarter} onClick={() => void loadStarterKit()}>
+              <Play />{loadingStarter ? "正在载入跨品牌套件…" : "载入跨品牌标准套件"}
+            </Button>
+          </div>
+          <div className="flex flex-wrap gap-2 border-t pt-4">
+            <Button size="sm" variant="outline" onClick={() => regenerateDraft(false)}><RefreshCw />从当前工程资源生成草案</Button>
+            <Button size="sm" variant="ghost" asChild>
+              <Link to={studioHref({ view: "resources" })}><FolderInput />导入设备与资料</Link>
+            </Button>
+          </div>
+          {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         </div>
-        {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
-        <div className="flex flex-wrap gap-2">
-          <Button disabled={loadingStarter} onClick={() => void loadStarterKit()}>
-            <Play />{loadingStarter ? "正在载入跨品牌套件…" : "载入跨品牌标准套件（台达 + THK + 汇川 GL10）"}
-          </Button>
-          <Button variant="outline" onClick={() => regenerateDraft(false)}><RefreshCw />从当前工程资源生成草案</Button>
-          <Button variant="ghost" asChild>
-            <Link to={studioHref({ view: "resources" })}><FolderInput />去设备与资料库拍照/导入</Link>
-          </Button>
-        </div>
+        <img src={`${import.meta.env.BASE_URL}studio/pmsm.webp`} className="hidden h-full w-full object-cover [mask-image:linear-gradient(90deg,transparent,black_35%)] md:block" alt="" />
       </section>
     );
   }
 
   const activeFrame = trace?.frames[Math.min(frameIndex, trace.frames.length - 1)];
   const inspectAxis = trace?.axisSummaries[Math.min(selectedAxisIndex, trace.axisSummaries.length - 1)];
+  const stopTime = inspectAxis?.stopTriggeredAtMs;
   const inspectAxisLive = inspectAxis ? activeFrame?.axes[inspectAxis.axisId] : undefined;
   const drivenFeedCommands =
     feedVisual && activeFrame
@@ -456,9 +506,16 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
     ),
   );
 
-  function openCalibrationTab() {
-    setInspectorTab("calibration");
-    inspectorRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  function openInspector(tab: InspectorTab) {
+    setInspectorTab(tab);
+    inspectorRef.current?.focus({ preventScroll: true });
+    inspectorRef.current?.scrollIntoView({ block: "start" });
+  }
+
+  function seekTime(timeMs: number) {
+    if (!trace) return;
+    setPlaying(false);
+    setFrameIndex(nearestSample(trace.frames, timeMs));
   }
 
   function runFieldCompare(role: "primary_calibration" | "independent_reverify") {
@@ -498,19 +555,18 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
       });
       setDraft(updated.system);
       onSave(updated.system, updated.workspace);
-      setTrace(null);
+      clearResponse();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "写入实测标定修订失败。");
     }
   }
 
   return (
-    <div className="space-y-3.5">
-      {/* Compact Top Control Bar */}
-      <section className="surface space-y-3 p-3.5 sm:p-4" aria-label="机电控系统配置">
+    <div className="axis-system space-y-3.5">
+      <section ref={runRef} tabIndex={-1} className="surface scroll-mt-28 space-y-3 p-3.5 focus:outline-none sm:p-4" aria-label="机电控系统配置">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-            <label className="flex min-w-52 max-w-sm flex-1 items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5 xl:flex-1">
+            <label className="flex min-w-0 max-w-sm basis-full items-center gap-2 sm:min-w-60 sm:flex-1">
               <span className="shrink-0 text-xs font-medium text-muted-foreground">系统</span>
               <Input
                 aria-label="系统名称"
@@ -559,6 +615,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" onClick={() => openInspector("axes")}><SlidersHorizontal />调整参数</Button>
             <Button size="sm" disabled={running || !readiness?.ready} onClick={() => void runSimulation()}>
               <Play className="size-3.5" />{running ? "正在求解…" : trace ? "重新求解闭环" : "运行闭环仿真"}
             </Button>
@@ -626,6 +683,25 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
           </div>
         </div>
 
+        {isTraceStale && traceMeta && (
+          <div role="status" className="axis-banner" data-tone="stale">
+            <div className="min-w-0 space-y-0.5">
+              <p className="font-medium">闭环参数或接线已改动，当前曲线与三维回放仍为上次求解结果，待重新求解。</p>
+              <p className="text-[11px] text-amber-100/85">
+                上次：{traceMeta.summary} → 本次待跑：{summarizeSystemDraft(draft)}
+              </p>
+            </div>
+            <Button size="sm" className="h-8 shrink-0 text-xs" disabled={running || !readiness?.ready} onClick={() => void runSimulation()}>
+              <Play className="size-3.5" />按当前配置重跑闭环
+            </Button>
+          </div>
+        )}
+
+        {unapplied && <p role="status" className="text-xs leading-5 text-amber-200">
+          {trace ? (isTraceStale ? "配置已修改，请先重新求解并更新试用修改。" : "配置已修改。") : "配置已修改，待重新求解。"}点击「更新试用修改」后才能加入当前工程。
+        </p>}
+        {!unapplied && !trace && readiness?.ready && !running && !error && <p role="status" className="text-xs text-muted-foreground">配置可用，等待求解结果。</p>}
+
         {showLinuxCnc && (
           <div className="space-y-3 rounded-md border bg-muted/20 p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -662,7 +738,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
         {hasBlockingPending && readiness && (
           <div role="alert" className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-3 text-xs">
             <p className="font-medium text-amber-200">
-              待补全器件参数（不编造照片/资料未列数值，补全后立即解锁闭环仿真）：
+              请补齐以下器件参数后再运行闭环仿真。
             </p>
             {[...readiness.pendingItems, ...readiness.blockingErrors].length > 0 && (
               <ul className="list-disc space-y-0.5 pl-5 text-amber-100/90">
@@ -746,8 +822,9 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   <Button
                     size="sm"
                     onClick={() => {
-                      const num = Number((pendingInputs[`sensor::${s.id}`] ?? "").trim());
-                      if (!Number.isFinite(num)) {
+                      const raw = pendingInputs[`sensor::${s.id}`]?.trim();
+                      const num = Number(raw);
+                      if (!raw || !Number.isFinite(num)) {
                         setError(`限位「${s.name}」的触发坐标请输入有效数字（mm）。`);
                         return;
                       }
@@ -759,7 +836,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                         ),
                       });
                       autoRanId.current = null;
-                      setTrace(null);
+                      clearResponse();
                     }}
                   >
                     设置坐标并确认
@@ -775,26 +852,30 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
 
       {/* Stage First: Closed-Loop RuntimeTrace & Coupled 3D Screw Twin */}
       {trace && activeFrame && (
-        <section className="surface space-y-3.5 p-4" aria-label="RuntimeTrace 联合轨迹与事件">
+        <section ref={plotRef} tabIndex={-1} className="surface axis-readout scroll-mt-28 space-y-3.5 focus:outline-none" aria-label="RuntimeTrace 联合轨迹与事件">
           <div className="flex flex-wrap items-center justify-between gap-2.5 border-b pb-2.5">
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <Activity className="size-4 text-primary" />
-                <h3 className="text-sm font-semibold sm:text-base">Modelica WASM + 离散开关闭环仿真结果</h3>
+                <h3>闭环响应</h3>
+                <span role="status" className="axis-status-pill" data-tone={running ? "running" : isTraceStale ? "stale" : "fresh"}>
+                  {running ? "正在求解…" : isTraceStale ? "参数已改 · 当前为上次曲线" : "结果与当前配置一致"}
+                </span>
                 <span className="mono rounded bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">
-                  t = {activeFrame.timeMs} / {trace.durationMs} ms · 末端 ({activeFrame.tipPoseMm.map((v) => v.toFixed(2)).join(", ")}) mm
+                  末端 ({activeFrame.tipPoseMm.map((v) => v.toFixed(2)).join(", ")}) mm
                 </span>
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
               {trace.axisSummaries.length > 1 && (
-                <div role="group" aria-label="切换观察轴" className="flex items-center gap-1 rounded border bg-background/60 p-0.5">
+                <div role="group" aria-label="切换观察轴" className="flex min-w-0 flex-wrap items-center gap-1 rounded border bg-background/60 p-0.5">
                   {trace.axisSummaries.map((sum, idx) => (
                     <Button
                       key={sum.axisId}
                       size="sm"
                       type="button"
-                      className="h-6 px-2 text-xs"
+                      className="h-auto whitespace-normal px-2 text-xs"
+                      aria-pressed={idx === selectedAxisIndex}
                       variant={idx === selectedAxisIndex ? "secondary" : "ghost"}
                       onClick={() => setSelectedAxisIndex(idx)}
                     >
@@ -803,22 +884,35 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   ))}
                 </div>
               )}
-              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={() => setPlaying(!playing)}>
-                {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
-                {playing ? "暂停回放" : "同步回放"}
-              </Button>
-              <Button size="sm" variant="outline" className="h-7 px-2.5 text-xs" onClick={openCalibrationTab}>
+              {stopTime != null && (
+                <Button size="sm" variant="secondary" className="text-xs" onClick={() => seekTime(stopTime)}>
+                  定位急停 · {stopTime} ms
+                </Button>
+              )}
+              {trace.events.length > 0 && (
+                <Button size="sm" variant="outline" className="px-2.5 text-xs" onClick={() => openInspector("events")}>
+                  <Layers className="size-3.5" />跃迁事件 ({trace.events.length})
+                </Button>
+              )}
+              <Button size="sm" variant="outline" className="px-2.5 text-xs" onClick={() => openInspector("calibration")}>
                 <Activity className="size-3.5" />实机录波对标
               </Button>
             </div>
           </div>
 
-          <label className="flex items-center gap-3 text-xs">
-            <span className="mono w-14 shrink-0 text-muted-foreground">0 ms</span>
+          <div className="axis-scrub">
+            <Button size="sm" variant="outline" disabled={trace.frames.length < 2} onClick={() => {
+              if (!playing && frameIndex >= trace.frames.length - 1) setFrameIndex(0);
+              setPlaying(!playing);
+            }}>
+              {playing ? <Pause className="size-3.5" /> : <Play className="size-3.5" />}
+              {playing ? "暂停回放" : "同步回放"}
+            </Button>
+            <output aria-label="闭环采样时间">{activeFrame.timeMs} ms</output>
             <input
               type="range"
               aria-label="闭环轨迹时间滑块"
-              className="h-4 w-full accent-primary"
+              aria-valuetext={`${activeFrame.timeMs} 毫秒`}
               min={0}
               max={trace.frames.length - 1}
               value={frameIndex}
@@ -827,46 +921,56 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                 setFrameIndex(Number(e.target.value));
               }}
             />
-            <span className="mono w-16 shrink-0 text-right text-muted-foreground">{trace.durationMs} ms</span>
-          </label>
+            <span className="mono text-xs text-muted-foreground">共 {trace.durationMs} ms</span>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => seekTime(0)}>
+                起点
+              </Button>
+              {trace.durationMs >= 100 && (
+                <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => seekTime(100)}>
+                  100 ms
+                </Button>
+              )}
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" onClick={() => seekTime(trace.durationMs)}>
+                终点
+              </Button>
+            </div>
+          </div>
 
-          {/* Balanced 4-Column Telemetry Strip */}
           {inspectAxis && inspectAxisLive && (
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="surface-inset p-2.5">
-                <p className="text-[11px] text-muted-foreground">{inspectAxis.axisName} · 实时位移</p>
-                <p className="mono mt-0.5 text-lg font-semibold text-foreground">{inspectAxisLive.positionMm.toFixed(3)} mm</p>
-                <p className="mono text-[11px] text-muted-foreground">终停 {inspectAxis.finalPositionMm.toFixed(3)} mm</p>
+            <dl className="axis-values" aria-label="闭环采样值">
+              <div>
+                <dt className="truncate" title={inspectAxis.axisName}>位移 · {inspectAxis.axisName}</dt>
+                <dd className="text-sky-300">{inspectAxisLive.positionMm.toFixed(3)}<small>mm</small></dd>
+                <p className="mt-1 text-xs text-muted-foreground">终停 {inspectAxis.finalPositionMm.toFixed(3)} mm</p>
               </div>
-              <div className="surface-inset p-2.5">
-                <p className="text-[11px] text-muted-foreground">瞬时进给速度</p>
-                <p className="mono mt-0.5 text-lg font-semibold text-foreground">{inspectAxisLive.velocityMmS.toFixed(1)} mm/s</p>
-                <p className="mono text-[11px] text-muted-foreground">电机转速 {inspectAxisLive.speedRpm.toFixed(0)} rpm</p>
+              <div>
+                <dt>进给速度</dt>
+                <dd>{inspectAxisLive.velocityMmS.toFixed(1)}<small>mm/s</small></dd>
+                <p className="mt-1 text-xs text-muted-foreground">电机 {inspectAxisLive.speedRpm.toFixed(0)} rpm</p>
               </div>
-              <div className="surface-inset p-2.5">
-                <p className="text-[11px] text-muted-foreground">电机电磁转矩</p>
-                <p className="mono mt-0.5 text-lg font-semibold text-foreground">{inspectAxisLive.motorTorqueNm.toFixed(3)} N·m</p>
-                <p className="mono text-[11px] text-muted-foreground">轴向推力 {inspectAxisLive.axialForceN.toFixed(1)} N</p>
+              <div>
+                <dt>电磁转矩</dt>
+                <dd>{inspectAxisLive.motorTorqueNm.toFixed(3)}<small>N·m</small></dd>
+                <p className="mt-1 text-xs text-muted-foreground">推力 {inspectAxisLive.axialForceN.toFixed(1)} N</p>
               </div>
-              <div className="surface-inset p-2.5">
-                <p className="text-[11px] text-muted-foreground">限位与探针锁存 (0x60BA)</p>
-                <p className={`mt-0.5 text-sm font-semibold ${inspectAxisLive.stopLatched ? "text-amber-400" : "text-emerald-400"}`}>
+              <div>
+                <dt>限位与探针锁存 <span className="hidden sm:inline">(0x60BA)</span></dt>
+                <dd><span className={`text-sm ${inspectAxisLive.stopLatched ? "text-amber-300" : "text-emerald-300"}`}>
                   {inspectAxisLive.stopLatched ? "急停锁存生效" : "CiA 402 闭环跟踪"}
-                </p>
-                <p className="mono text-[11px] text-muted-foreground">
-                  {inspectAxis.touchProbeLatchedMm !== null && inspectAxis.touchProbeLatchedMm !== undefined
-                    ? `探针 ${inspectAxis.touchProbeLatchedMm.toFixed(3)} mm · `
-                    : ""}
+                </span></dd>
+                <p className="mt-1 text-xs text-muted-foreground">
+                  {inspectAxis.touchProbeLatchedMm != null && <>探针 {inspectAxis.touchProbeLatchedMm.toFixed(3)} mm · </>}
                   {inspectAxis.stopTriggeredAtMs !== null
-                    ? `急停 ${inspectAxis.stopTriggeredAtMs} ms (滑行 ${(inspectAxis.brakingDistanceMm ?? 0).toFixed(2)} mm)`
+                    ? `滑行 ${(inspectAxis.brakingDistanceMm ?? 0).toFixed(2)} mm`
                     : "全程未触限位"}
                 </p>
               </div>
-            </div>
+            </dl>
           )}
 
           {/* Side-by-Side Stage: Waveform Plot + Coupled 3D Feed Screw Viewport */}
-          <div className="grid gap-3.5 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+          <div className="grid gap-4 lg:grid-cols-2">
             <div className="min-w-0 space-y-2.5">
               {inspectAxis && (
                 <AxisTracePlot
@@ -877,22 +981,12 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   stopTriggeredAtMs={inspectAxis.stopTriggeredAtMs}
                   touchProbeLatchedMm={inspectAxis.touchProbeLatchedMm ?? null}
                   overlayPoints={primaryComparison?.axisId === inspectAxis.axisId ? primaryComparison.overlayPoints : undefined}
-                  onScrubTimeMs={(targetMs) => {
-                    setPlaying(false);
-                    const nearest = trace.frames.reduce(
-                      (bestIdx, f, idx) =>
-                        Math.abs(f.timeMs - targetMs) < Math.abs(trace.frames[bestIdx].timeMs - targetMs)
-                          ? idx
-                          : bestIdx,
-                      0,
-                    );
-                    setFrameIndex(nearest);
-                  }}
+                  onScrubTimeMs={seekTime}
                 />
               )}
               <div className="grid gap-1.5">
                 {draft.sensors.map((s) => (
-                  <div key={s.id} className="mono flex items-center justify-between gap-2 rounded border bg-background/60 px-2.5 py-1.5 text-[11px]">
+                  <div key={s.id} className="mono flex items-center justify-between gap-2 rounded border bg-background/60 px-2.5 py-1.5 text-xs">
                     <span className="min-w-0 truncate">{s.name}</span>
                     <span className={`shrink-0 whitespace-nowrap ${activeFrame.sensorTriggered[s.id] ? "font-semibold text-amber-300" : "text-emerald-300"}`}>
                       {activeFrame.sensorTriggered[s.id] ? "触发" : "未触发"} ({activeFrame.sensorVoltageV[s.id]?.toFixed(1)} V)
@@ -900,7 +994,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   </div>
                 ))}
                 {draft.diChannels.map((d) => (
-                  <div key={d.id} className="mono flex items-center justify-between gap-2 rounded border bg-background/60 px-2.5 py-1.5 text-[11px]">
+                  <div key={d.id} className="mono flex items-center justify-between gap-2 rounded border bg-background/60 px-2.5 py-1.5 text-xs">
                     <span className="min-w-0 truncate">{d.name}</span>
                     <span className={`shrink-0 whitespace-nowrap ${activeFrame.diState[d.id] ? "font-semibold text-primary" : "text-muted-foreground"}`}>
                       {activeFrame.diState[d.id] ? "DI = ON (1)" : "DI = OFF (0)"}
@@ -908,10 +1002,11 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   </div>
                 ))}
               </div>
+              <p className="text-xs text-muted-foreground">Modelica WASM 与离散开关联算 · 点击或按住拖拽曲线刷选，聚焦后可用 ← / → 逐帧微调</p>
             </div>
 
             {feedVisual && (
-              <div className="surface-inset min-w-0 p-3">
+              <div className="min-w-0">
                 <Suspense fallback={<p role="status" className="py-6 text-center text-xs text-muted-foreground">正在加载三维可动视口…</p>}>
                   <ArticulatedAssemblyViewport
                     compact
@@ -919,7 +1014,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                     workspace={feedVisual.workspace}
                     assembly={feedVisual.assembly}
                     externalCommands={drivenFeedCommands}
-                    externalStatusLabel={`三维机械同步联动 · 时刻 ${activeFrame.timeMs} ms · 工作台 ${(activeFrame.axes[draft.axes[0].id]?.positionMm ?? 0).toFixed(3)} mm`}
+                    externalStatusLabel={`三维回放 · ${activeFrame.timeMs} ms`}
                   />
                 </Suspense>
               </div>
@@ -929,7 +1024,14 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
       )}
 
       {/* Tabbed Engineering Inspector */}
-      <section ref={inspectorRef} className="surface space-y-3.5 p-4" aria-label="系统参数与对标检查器">
+      <section ref={inspectorRef} tabIndex={-1} className="surface scroll-mt-28 space-y-3.5 p-4 focus:outline-none" aria-label="系统参数与对标检查器">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-base font-semibold">参数与验证</h3>
+          <Button size="sm" variant="ghost" className="text-xs" onClick={() => {
+            runRef.current?.focus({ preventScroll: true });
+            runRef.current?.scrollIntoView({ block: "start" });
+          }}>返回运行区</Button>
+        </div>
         <div role="tablist" aria-label="工程检查器分页" className="flex flex-wrap gap-1 border-b pb-2.5">
           <Button
             size="sm"
@@ -1009,7 +1111,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                         onChange={(e) => {
                           const axes = draft.axes.map((a, i) => (i === idx ? { ...a, driveKey: e.target.value } : a));
                           setDraft({ ...draft, axes });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         {drives.map((d) => <option key={packageKey(d)} value={packageKey(d)}>{d.model} · {d.revision}</option>)}
@@ -1023,7 +1125,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                         onChange={(e) => {
                           const axes = draft.axes.map((a, i) => (i === idx ? { ...a, motorKey: e.target.value } : a));
                           setDraft({ ...draft, axes });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         {motors.map((m) => <option key={packageKey(m)} value={packageKey(m)}>{m.model} · {m.revision}</option>)}
@@ -1037,7 +1139,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                         onChange={(e) => {
                           const axes = draft.axes.map((a, i) => (i === idx ? { ...a, screwKey: e.target.value } : a));
                           setDraft({ ...draft, axes });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         {screws.map((s) => <option key={packageKey(s)} value={packageKey(s)}>{s.model}</option>)}
@@ -1051,7 +1153,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                         onChange={(e) => {
                           const axes = draft.axes.map((a, i) => (i === idx ? { ...a, tableKey: e.target.value } : a));
                           setDraft({ ...draft, axes });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         {tables.map((t) => <option key={packageKey(t)} value={packageKey(t)}>{t.model}</option>)}
@@ -1072,7 +1174,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                             ...draft,
                             controllers: draft.controllers.map((c) => (c.id === ctrl.id ? { ...c, targetMm: v } : c)),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       />
                     </label>
@@ -1090,7 +1192,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                             ...draft,
                             controllers: draft.controllers.map((c) => (c.id === ctrl.id ? { ...c, cruiseVelocityMmS: v } : c)),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       />
                     </label>
@@ -1105,7 +1207,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                             ...draft,
                             axes: draft.axes.map((a, i) => (i === idx ? { ...a, factor } : a)),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         <option value={1}>正向 (+1)</option>
@@ -1148,7 +1250,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                                 : item,
                             ),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       />
                     </label>
@@ -1163,7 +1265,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                             ...draft,
                             sensors: draft.sensors.map((item, i) => (i === idx ? { ...item, normallyClosed: nc } : item)),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         <option value="nc">常闭 (NC)</option>
@@ -1181,7 +1283,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                             ...draft,
                             sensors: draft.sensors.map((item, i) => (i === idx ? { ...item, triggerMode: mode } : item)),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       >
                         <option value="positive_overtravel">正超程 &gt;=</option>
@@ -1216,7 +1318,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                               i === idx ? { ...item, filterMs: v, provenance: "confirmed" } : item,
                             ),
                           });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       />
                     </label>
@@ -1232,7 +1334,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                           const v = Math.round(Number(e.target.value));
                           if (v < 1 || v > 10) return;
                           setDraft({ ...draft, commStepMs: v });
-                          setTrace(null);
+                          markTraceStale();
                         }}
                       />
                     </label>
@@ -1248,7 +1350,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                   const badge = provenanceBadge(w.provenance);
                   return (
                     <div key={w.id} className="flex flex-wrap items-center justify-between gap-2 rounded border bg-background/70 px-2.5 py-1.5">
-                      <span className="mono text-[11px]">
+                      <span className="mono break-all text-[11px]">
                         {w.from.nodeId}.{w.from.portId} ──▶ {w.to.nodeId}.{w.to.portId}
                       </span>
                       <div className="flex items-center gap-1.5">
@@ -1265,7 +1367,7 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
                                   i === idx ? { ...item, invert: !item.invert, provenance: "confirmed" } : item,
                                 ),
                               });
-                              setTrace(null);
+                              markTraceStale();
                             }}
                           >
                             {w.invert ? "常闭取反 (-not)" : "直通逻辑"}
@@ -1360,29 +1462,31 @@ export default function SystemTwinBench({ workspace, system, trial = false, onTr
             <p className="text-xs text-muted-foreground">本次运行期间开关及限位状态未发生跃迁。</p>
           ) : (
             <ul className="max-h-56 space-y-1 overflow-y-auto text-xs">
-              {trace.events.map((ev, i) => (
-                <li key={i}>
-                  <button
-                    type="button"
-                    className="flex w-full items-center justify-between gap-2 rounded border bg-background/50 px-2.5 py-1.5 text-left transition-colors hover:border-primary/40 hover:bg-muted/40"
-                    onClick={() => {
-                      setPlaying(false);
-                      const nearestIdx = trace.frames.reduce(
-                        (best, f, idx) =>
-                          Math.abs(f.timeMs - ev.timeMs) < Math.abs(trace.frames[best].timeMs - ev.timeMs)
-                            ? idx
-                            : best,
-                        0,
-                      );
-                      setFrameIndex(nearestIdx);
-                    }}
-                  >
-                    <span className="mono shrink-0 font-semibold text-primary">{ev.timeMs} ms</span>
-                    <span className="flex-1 truncate">{ev.detail}</span>
-                    <span className="text-[11px] text-muted-foreground">跳至此帧</span>
-                  </button>
-                </li>
-              ))}
+              {trace.events.map((ev, i) => {
+                const isActive = activeFrame?.timeMs === ev.timeMs;
+                return (
+                  <li key={i}>
+                    <button
+                      type="button"
+                      aria-current={isActive ? "true" : undefined}
+                      className={`flex w-full items-center justify-between gap-2 rounded border px-2.5 py-1.5 text-left transition-colors ${
+                        isActive
+                          ? "border-primary/60 bg-primary/10 text-foreground"
+                          : "bg-background/50 hover:border-primary/40 hover:bg-muted/40"
+                      }`}
+                      onClick={() => {
+                        seekTime(ev.timeMs);
+                        plotRef.current?.focus({ preventScroll: true });
+                        plotRef.current?.scrollIntoView({ block: "start" });
+                      }}
+                    >
+                      <span className="mono shrink-0 font-semibold text-primary">{ev.timeMs} ms</span>
+                      <span className="flex-1 truncate">{ev.detail}</span>
+                      <span className="text-[11px] text-muted-foreground">{isActive ? "当前帧" : "跳至此帧"}</span>
+                    </button>
+                  </li>
+                );
+              })}
             </ul>
           )
         )}
@@ -1413,6 +1517,7 @@ function AxisTracePlot({
   onScrubTimeMs?: (timeMs: number) => void;
 }) {
   const [channelMode, setChannelMode] = useState<ScopeChannelMode>("position");
+  const draggingRef = useRef(false);
   const frames = trace.frames;
   if (frames.length < 2) return null;
 
@@ -1440,10 +1545,10 @@ function AxisTracePlot({
 
   const w = 640;
   const analogH = 162;
-  const padL = 52;
-  const padR = 16;
+  const padL = 65;
+  const padR = 24;
   const padT = 16;
-  const laneGap = 18;
+  const laneGap = 28;
   const logicTop = padT + analogH + 16;
   const logicTotalH = logicLanes.length * laneGap;
   const padB = 26;
@@ -1517,8 +1622,9 @@ function AxisTracePlot({
             <button
               key={tab.id}
               type="button"
+              aria-pressed={channelMode === tab.id}
               onClick={() => setChannelMode(tab.id)}
-              className={`rounded px-2 py-0.5 text-[11px] font-medium transition-colors ${
+              className={`rounded px-2 py-1.5 text-xs font-medium transition-colors ${
                 channelMode === tab.id ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:text-foreground"
               }`}
             >
@@ -1543,15 +1649,59 @@ function AxisTracePlot({
         </div>
       </div>
 
+      <div className="overflow-x-auto thin-scrollbar">
       <svg
         viewBox={`0 0 ${w} ${h}`}
-        className="w-full cursor-crosshair select-none"
-        onClick={(e) => {
-          if (!onScrubTimeMs) return;
+        className="axis-trace-interactive w-full min-w-[480px] cursor-crosshair select-none touch-none"
+        tabIndex={onScrubTimeMs ? 0 : undefined}
+        role={onScrubTimeMs ? "slider" : "img"}
+        aria-label={`时间 ${activeTimeMs} 毫秒的指令、响应与信号轨迹，支持按住拖拽与左右方向键微调`}
+        aria-valuemin={onScrubTimeMs ? 0 : undefined}
+        aria-valuemax={onScrubTimeMs ? totalMs : undefined}
+        aria-valuenow={onScrubTimeMs ? activeTimeMs : undefined}
+        onPointerDown={(e) => {
+          if (!onScrubTimeMs || e.button !== 0) return;
+          draggingRef.current = true;
+          e.currentTarget.setPointerCapture?.(e.pointerId);
           const rect = e.currentTarget.getBoundingClientRect();
           const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
           const ratio = Math.max(0, Math.min(1, (svgX - padL) / innerW));
           onScrubTimeMs(ratio * totalMs);
+        }}
+        onPointerMove={(e) => {
+          if (!onScrubTimeMs || !draggingRef.current) return;
+          const rect = e.currentTarget.getBoundingClientRect();
+          const svgX = ((e.clientX - rect.left) / Math.max(1, rect.width)) * w;
+          const ratio = Math.max(0, Math.min(1, (svgX - padL) / innerW));
+          onScrubTimeMs(ratio * totalMs);
+        }}
+        onPointerUp={(e) => {
+          draggingRef.current = false;
+          if (e.currentTarget.hasPointerCapture?.(e.pointerId)) {
+            e.currentTarget.releasePointerCapture(e.pointerId);
+          }
+        }}
+        onPointerCancel={() => {
+          draggingRef.current = false;
+        }}
+        onKeyDown={(e) => {
+          if (!onScrubTimeMs) return;
+          const curIdx = activeFrameIdx >= 0 ? activeFrameIdx : nearestSample(frames, activeTimeMs);
+          if (e.key === "ArrowLeft" || e.key === "ArrowDown") {
+            e.preventDefault();
+            const prev = frames[Math.max(0, curIdx - 1)];
+            if (prev) onScrubTimeMs(prev.timeMs);
+          } else if (e.key === "ArrowRight" || e.key === "ArrowUp") {
+            e.preventDefault();
+            const next = frames[Math.min(frames.length - 1, curIdx + 1)];
+            if (next) onScrubTimeMs(next.timeMs);
+          } else if (e.key === "Home") {
+            e.preventDefault();
+            onScrubTimeMs(frames[0].timeMs);
+          } else if (e.key === "End") {
+            e.preventDefault();
+            onScrubTimeMs(frames[frames.length - 1].timeMs);
+          }
         }}
       >
         {yTicks.map((val, idx) => {
@@ -1559,7 +1709,7 @@ function AxisTracePlot({
           return (
             <g key={idx}>
               <line x1={padL} y1={y} x2={w - padR} y2={y} stroke="currentColor" strokeOpacity={0.1} strokeDasharray="3 3" />
-              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9.5" fill="currentColor" fillOpacity={0.6}>
+              <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="12" fill="currentColor" fillOpacity={0.75}>
                 {val.toFixed(channelMode === "torque" ? 2 : 1)} {idx === 2 ? unitSuffix : ""}
               </text>
             </g>
@@ -1571,7 +1721,7 @@ function AxisTracePlot({
           return (
             <g key={idx}>
               <line x1={x} y1={padT} x2={x} y2={logicTop + logicTotalH} stroke="currentColor" strokeOpacity={0.08} />
-              <text x={x} y={logicTop + logicTotalH + 16} textAnchor="middle" fontSize="10" fill="currentColor" fillOpacity={0.55}>
+              <text x={x} y={logicTop + logicTotalH + 16} textAnchor="middle" fontSize="12" fill="currentColor" fillOpacity={0.75}>
                 {ms} ms
               </text>
             </g>
@@ -1599,7 +1749,7 @@ function AxisTracePlot({
               strokeWidth={1.2}
             />
             {touchProbeLatchedMm !== null && (
-              <text x={Math.max(padL + 4, xAt(probeEvent.timeMs) - 96)} y={padT + 23} fontSize="9.5" fill="#c4b5fd">
+              <text x={Math.max(padL + 4, xAt(probeEvent.timeMs) - 102)} y={padT + 28} fontSize="12" fill="#c4b5fd">
                 探针 {touchProbeLatchedMm.toFixed(2)}mm
               </text>
             )}
@@ -1618,7 +1768,7 @@ function AxisTracePlot({
               strokeDasharray="4 3"
               strokeWidth={1.3}
             />
-            <text x={Math.min(xAt(stopTriggeredAtMs) + 4, w - 76)} y={padT + 11} fontSize="9.5" fill="#fda4af">
+            <text x={Math.min(xAt(stopTriggeredAtMs) + 4, w - 90)} y={padT + 11} fontSize="12" fill="#fda4af">
               急停 {stopTriggeredAtMs}ms
             </text>
           </g>
@@ -1644,7 +1794,7 @@ function AxisTracePlot({
           return (
             <g key={lane.id}>
               <line x1={padL} y1={baseY} x2={w - padR} y2={baseY} stroke="currentColor" strokeOpacity={0.1} />
-              <text x={padL + 4} y={baseY - 2} fontSize="9" fill="currentColor" fillOpacity={0.55}>
+              <text x={padL} y={highY - 4} fontSize="11" fill="currentColor" fillOpacity={0.75}>
                 {lane.label}
               </text>
               <path d={dPath} fill="none" stroke={lane.color} strokeWidth={1.6} />
@@ -1658,6 +1808,7 @@ function AxisTracePlot({
           <circle cx={cursorX} cy={yAt(activeVal)} r={3.8} fill="#f59e0b" stroke="#0b100e" strokeWidth={1.5} />
         )}
       </svg>
+      </div>
     </div>
   );
 }

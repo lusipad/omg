@@ -133,6 +133,7 @@ export default function SandboxViewport3D({
     lastAutoFitKey: string;
     paint: () => void;
     fitCamera: () => void;
+    focusNode: (nodePath: string) => void;
   } | null>(null);
 
   const effectiveExplodePct = mode === "explode" ? explodePct : 0;
@@ -652,6 +653,31 @@ export default function SandboxViewport3D({
       paint();
     }
 
+    function focusNode(nodePath: string) {
+      const grp = nodeObjects.get(nodePath);
+      if (!grp) return;
+      grp.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      try {
+        box.setFromObject(grp);
+      } catch {
+        return;
+      }
+      if (box.isEmpty()) return;
+      const center = box.getCenter(new THREE.Vector3());
+      const size = box.getSize(new THREE.Vector3());
+      const radius = Math.max(size.length() * 0.5, 45);
+      const viewDir = camera.position.clone().sub(controls.target);
+      if (viewDir.lengthSq() < 1) viewDir.set(0.95, -1.35, 0.85);
+      viewDir.normalize();
+      const distance = clamp(radius * 2.8, controls.minDistance, controls.maxDistance);
+      controls.target.copy(center);
+      camera.position.copy(center).addScaledVector(viewDir, distance);
+      camera.updateProjectionMatrix();
+      controls.update();
+      paint();
+    }
+
     function resize() {
       const w = container.clientWidth;
       const h = container.clientHeight;
@@ -681,6 +707,38 @@ export default function SandboxViewport3D({
     let downPt: { x: number; y: number } | null = null;
     let hoveredSnap: (typeof snapMeshes)[number] | null = null;
     let lastPartHover = "";
+    const hoveredMaterials = new Map<
+      THREE.MeshStandardMaterial,
+      { emissiveHex: number; emissiveIntensity: number }
+    >();
+
+    const clearPartHoverHighlight = () => {
+      if (hoveredMaterials.size === 0) return;
+      for (const [mat, prev] of hoveredMaterials.entries()) {
+        mat.emissive.setHex(prev.emissiveHex);
+        mat.emissiveIntensity = prev.emissiveIntensity;
+      }
+      hoveredMaterials.clear();
+    };
+
+    const applyPartHoverHighlight = (nodePath: string) => {
+      clearPartHoverHighlight();
+      if (!nodePath || nodePath === selectedIdRef.current) return;
+      const grp = nodeObjects.get(nodePath);
+      if (!grp) return;
+      grp.traverse((child) => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshStandardMaterial) {
+          if (!hoveredMaterials.has(child.material)) {
+            hoveredMaterials.set(child.material, {
+              emissiveHex: child.material.emissive.getHex(),
+              emissiveIntensity: child.material.emissiveIntensity,
+            });
+          }
+          child.material.emissive.setHex(0x38bdf8);
+          child.material.emissiveIntensity = Math.max(child.material.emissiveIntensity, 0.28);
+        }
+      });
+    };
 
     const toNdc = (e: PointerEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -712,6 +770,7 @@ export default function SandboxViewport3D({
         ghostGroup.visible = false;
         paint();
       }
+      canvas.style.cursor = "";
       onHoverRef.current?.("");
     };
 
@@ -727,13 +786,19 @@ export default function SandboxViewport3D({
           const hoveredPath = obj?.userData.nodePath ? String(obj.userData.nodePath) : "";
           if (hoveredPath !== lastPartHover) {
             lastPartHover = hoveredPath;
+            applyPartHoverHighlight(hoveredPath);
+            canvas.style.cursor = hoveredPath ? "pointer" : "";
             const node = hoveredPath ? solvedRef.current.nodes.find((n) => n.path === hoveredPath) : undefined;
             onHoverRef.current?.(node ? `部件「${node.label}」· 点击选中编辑尺寸或拆装` : "");
+            paint();
           }
         }
         return;
       }
-      lastPartHover = "";
+      if (lastPartHover) {
+        lastPartHover = "";
+        clearPartHoverHighlight();
+      }
       toNdc(e);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(snapMeshes.map((s) => s.mesh), false);
@@ -745,11 +810,13 @@ export default function SandboxViewport3D({
       hoveredSnap = matched;
       if (!matched) {
         ghostGroup.visible = false;
+        canvas.style.cursor = "crosshair";
         onHoverRef.current?.("");
         paint();
         return;
       }
 
+      canvas.style.cursor = "pointer";
       const mat = matched.mesh.material as THREE.MeshStandardMaterial;
       mat.color.setHex(0xfacc15);
       mat.emissive.setHex(0xca8a04);
@@ -769,6 +836,26 @@ export default function SandboxViewport3D({
       const mountCaption = SANDBOX_MOUNT_LABELS[matched.mountId] ?? matched.mountId;
       onHoverRef.current?.(`点击吸附到「${matched.parentLabel}」的 ${mountCaption}`);
       paint();
+    };
+
+    const onPointerLeave = () => {
+      if (lastPartHover) {
+        lastPartHover = "";
+        clearPartHoverHighlight();
+        paint();
+      }
+      if (hoveredSnap || ghostGroup.visible) {
+        resetSnapHover();
+      } else {
+        canvas.style.cursor = "";
+      }
+    };
+
+    const onCanvasKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "r" || e.key === "R") {
+        e.preventDefault();
+        fitCamera();
+      }
     };
 
     const onPointerDown = (e: PointerEvent) => {
@@ -803,8 +890,10 @@ export default function SandboxViewport3D({
     };
 
     canvas.addEventListener("pointermove", onPointerMove);
+    canvas.addEventListener("pointerleave", onPointerLeave);
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerup", onPointerUp);
+    canvas.addEventListener("keydown", onCanvasKeyDown);
 
     sceneCtxRef.current = {
       scene,
@@ -834,6 +923,7 @@ export default function SandboxViewport3D({
       lastAutoFitKey: "",
       paint,
       fitCamera,
+      focusNode,
     };
 
     resize();
@@ -845,8 +935,11 @@ export default function SandboxViewport3D({
       controls.removeEventListener("change", paint);
       controls.dispose();
       canvas.removeEventListener("pointermove", onPointerMove);
+      canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("keydown", onCanvasKeyDown);
+      hoveredMaterials.clear();
       disposeGroupResources(partsGroup);
       disposeGroupResources(snapGroup);
       disposeGroupResources(targetsGroup);
@@ -946,10 +1039,10 @@ export default function SandboxViewport3D({
       label.className = "block truncate";
       label.textContent = node.label;
       pill.append(label);
-      pill.className = `pointer-events-auto absolute max-w-36 rounded border px-1.5 py-0.5 text-[11px] font-medium shadow-sm transition-colors ${
+      pill.className = `pointer-events-auto absolute max-w-40 rounded-md border px-2 py-0.5 text-[11px] font-medium shadow-md backdrop-blur-sm transition-colors ${
         isSel
-          ? "border-primary bg-primary text-primary-foreground"
-          : "border-[#586271] bg-[#151922]/90 text-[#e9edf3] hover:border-primary"
+          ? "border-primary bg-primary text-primary-foreground ring-2 ring-primary/30"
+          : "border-white/15 bg-[#12161e]/90 text-[#e9edf3] hover:border-primary/70 hover:bg-[#19202c]"
       }`;
       pill.onclick = () => onSelectRef.current(node.path);
       ctx.labelsOverlay.append(pill);
@@ -1233,15 +1326,79 @@ export default function SandboxViewport3D({
     applyPosesAndPaint,
   ]);
 
+  const selectedNodeInfo = useMemo(() => {
+    if (!selectedNodeId) return null;
+    const node = solved.nodes.find((n) => n.path === selectedNodeId);
+    if (!node) return null;
+    const pkg = node.pkg ?? packagesMap.get(node.packageKey);
+    const dims = pkg?.primitive ? primitiveBoundingBoxMm(pkg.primitive) : null;
+    const joint = pkg?.mechanics?.kind === "part" ? pkg.mechanics.joint : null;
+    const jointBadge =
+      joint?.type === "slide" ? "直线副" : joint?.type === "hinge" ? "回转副" : "固定件";
+    return {
+      path: node.path,
+      label: node.label,
+      dimsText: dims ? `${Math.round(dims[0])}×${Math.round(dims[1])}×${Math.round(dims[2])} mm` : null,
+      jointBadge,
+    };
+  }, [selectedNodeId, solved.nodes, packagesMap]);
+
   return (
-    <div className="relative h-full min-h-0 w-full overflow-hidden rounded-lg border bg-[#13171e]">
+    <div className="scene-vignette relative h-full min-h-0 w-full overflow-hidden rounded-lg border border-border/80 bg-[#13171e]">
       <div ref={hostRef} className="h-full w-full" />
-      <div className="pointer-events-none absolute bottom-2 left-2.5 z-10 rounded-full border border-white/10 bg-background/80 px-2.5 py-1 text-[11px] text-muted-foreground backdrop-blur">
-        {interactionHint ?? <>
-          <span className="hidden lg:inline">左键旋转 · 右键平移 · 滚轮缩放 · 点击选中</span>
-          <span className="lg:hidden">拖动旋转 · 双指缩放 · 点选零件</span>
-        </>}
+
+      {/* Bottom-left camera & interaction hint capsule */}
+      <div className="pointer-events-none absolute bottom-2.5 left-2.5 z-10 flex max-w-[calc(100%-20px)] items-center gap-2 rounded-full border border-white/10 bg-[#10141b]/85 px-2.5 py-1 text-[11px] text-muted-foreground shadow-lg backdrop-blur-md">
+        {interactionHint ? (
+          <span className="truncate">{interactionHint}</span>
+        ) : (
+          <>
+            <span className="hidden items-center gap-1.5 lg:inline-flex">
+              <span>左键旋转</span>
+              <span className="opacity-40">·</span>
+              <span>右键平移</span>
+              <span className="opacity-40">·</span>
+              <span>滚轮缩放</span>
+              <span className="opacity-40">·</span>
+              <span className="inline-flex items-center gap-1">
+                <kbd className="rounded border border-white/15 bg-white/5 px-1 font-mono text-[10px] text-foreground/85">R</kbd>
+                <span>居中</span>
+              </span>
+            </span>
+            <span className="lg:hidden">拖动旋转 · 双指缩放 · 点选零件</span>
+          </>
+        )}
       </div>
+
+      {/* Bottom-right floating selected part identity capsule */}
+      {selectedNodeInfo && (
+        <div
+          aria-live="polite"
+          className="pointer-events-auto absolute bottom-2.5 right-2.5 z-10 hidden max-w-[min(320px,52%)] items-center gap-2 rounded-full border border-primary/40 bg-[#10141b]/90 py-1 pl-2.5 pr-1.5 text-[11px] text-foreground shadow-lg backdrop-blur-md sm:inline-flex"
+        >
+          <span className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_8px_hsl(var(--primary)/0.85)]" />
+          <span className="truncate font-medium" title={selectedNodeInfo.label}>
+            {selectedNodeInfo.label}
+          </span>
+          <span className="shrink-0 rounded bg-white/[0.06] px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            {selectedNodeInfo.jointBadge}
+          </span>
+          {selectedNodeInfo.dimsText && (
+            <span className="mono hidden shrink-0 text-[10px] text-muted-foreground xl:inline">
+              {selectedNodeInfo.dimsText}
+            </span>
+          )}
+          <button
+            type="button"
+            title="镜头聚焦到当前选中零件"
+            aria-label={`聚焦到 ${selectedNodeInfo.label}`}
+            onClick={() => sceneCtxRef.current?.focusNode(selectedNodeInfo.path)}
+            className="shrink-0 rounded-full border border-white/10 bg-white/[0.06] px-2 py-0.5 text-[10px] font-medium text-primary transition-colors hover:border-primary/50 hover:bg-primary/15"
+          >
+            聚焦
+          </button>
+        </div>
+      )}
     </div>
   );
 }

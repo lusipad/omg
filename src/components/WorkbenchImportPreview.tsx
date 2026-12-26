@@ -11,7 +11,7 @@ import type { MiloAxisId } from "@contracts/milo-bom";
 import { isSo101ServoPart, so101BomNotes } from "@contracts/so101-bom";
 import { packageKey, type DevicePackage } from "@contracts/twin-device";
 import { installPackage, type TwinWorkspace } from "@contracts/twin-simulation";
-import { importMaterialRows, type ImportOverrides, type WorkbenchImportCandidate } from "@/lib/workbench-import";
+import { importMaterialRows, materialImportWorkspace, type ImportOverrides, type WorkbenchImportCandidate } from "@/lib/workbench-import";
 import { deviceLibraryGroups, previewDevicePackages } from "@/lib/device-library";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -248,7 +248,7 @@ function MaterialRows({ rows }: { rows: MaterialRow[] }) {
     <ul aria-label="待保存物料" className="max-h-60 divide-y overflow-auto rounded-md border px-3">
       {rows.slice(index * 12, (index + 1) * 12).map((row) => <li key={row.id} className="space-y-1 py-2">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3"><strong className="break-words text-sm">{row.name}</strong><span className="text-xs">{row.quantity} {row.unit ?? "（未填单位）"}</span></div>
-        <p className="break-words text-xs text-muted-foreground">{[row.manufacturer, row.model, row.leadMmPerRev !== undefined && `导程 ${row.leadMmPerRev} mm/rev`,
+        <p className="break-words text-xs text-muted-foreground">{[row.manufacturer, row.model, row.revision && `修订 ${row.revision}`, row.leadMmPerRev !== undefined && `导程 ${row.leadMmPerRev} mm/rev`,
           row.massKg !== undefined && `移动质量 ${row.massKg} kg`, row.binding ? "已有可用模型" : row.massKg === undefined && row.leadMmPerRev === undefined && "待建模"].filter(Boolean).join(" · ")}</p>
         {row.source && <p className="break-all text-xs text-muted-foreground">来源 · {row.source}</p>}
       </li>)}
@@ -269,11 +269,12 @@ export default function WorkbenchImportPreview({ candidate, workspace, gcodeTarg
   const title = useDeferredValue(draft.title), source = useDeferredValue(draft.source), text = useDeferredValue(draft.text);
   const checked = useMemo(() => {
     try {
-      const rows = candidate.kind === "materials" || candidate.kind === "manual" ? matchMaterials(importMaterialRows(candidate, { title, source, text }), workspace) : [];
+      const base = materialImportWorkspace(workspace, candidate);
+      const rows = candidate.kind === "materials" || candidate.kind === "manual" ? matchMaterials(importMaterialRows(candidate, { title, source, text }), base) : [];
       const kept = candidate.kind === "milo-bom" ? applyMiloBomImport(workspace, candidate.bom, candidate.source || candidate.name).milo.assembled : undefined;
       const added = candidate.kind === "mechanical-bundle" ? installMechanicalBundle(workspace, candidate.bundle).packages.length - workspace.packages.length
         : candidate.kind === "devices" ? candidate.devices.reduce(installPackage, workspace).packages.length - workspace.packages.length : undefined;
-      return { rows, kept, added, issue: "" };
+      return { rows, kept, added, bomAdded: base.packages.length - workspace.packages.length, issue: "" };
     }
     catch (cause) { return { rows: [], issue: cause instanceof Error ? cause.message : "请检查资料标题和来源。" }; }
   }, [candidate, title, source, text, workspace]);
@@ -293,14 +294,36 @@ export default function WorkbenchImportPreview({ candidate, workspace, gcodeTarg
   const [heading, defaultAction] = labels[candidate.kind];
   const replacing = (candidate.kind === "assembly" && workspace.assemblies?.some((item) => item.id === candidate.assembly.id)) ||
     (candidate.kind === "mechanism" && workspace.mechanisms?.some((item) => item.id === candidate.assembly.id));
-  const action = candidate.kind === "factory" && workspace.factories?.some(f => f.id === candidate.layout.id)
+  const replacingFactory = candidate.kind === "factory" && workspace.factories?.some(f => f.id === candidate.layout.id);
+  const action = replacingFactory
     ? "确认替换工厂布局" : replacing ? "确认替换装配" : defaultAction;
+  const writeScope = candidate.kind === "project"
+    ? { label: "写入范围：替换整个本机工程", tone: "warning" as const }
+    : replacing || replacingFactory
+      ? { label: "写入范围：仅替换同 ID 对象，保留其他资源", tone: "warning" as const }
+      : candidate.kind === "source-link"
+        ? { label: "写入范围：带入设备起草表单（尚未写入工程）", tone: "neutral" as const }
+        : { label: "写入范围：增量新增 / 合并到当前本机工程", tone: "safe" as const };
   const editable = candidate.kind === "manual" || candidate.kind === "materials";
   const waiting = editable && (draft.title !== title || draft.source !== source || draft.text !== text);
   const unavailable = busy || confirmed || waiting || !!checked.issue;
   return <Dialog open onOpenChange={(open) => { if (!open) close(); }}>
     <DialogContent showCloseButton={!busy} className="max-h-[90dvh] min-w-0 overflow-y-auto sm:max-w-[690px]">
-      <DialogHeader><DialogTitle>{heading}</DialogTitle><DialogDescription className="break-all">{candidate.name || "粘贴内容"}</DialogDescription></DialogHeader>
+      <DialogHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <DialogTitle>{heading}</DialogTitle>
+          <span className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+            writeScope.tone === "warning"
+              ? "border-amber-400/35 bg-amber-400/10 text-amber-200"
+              : writeScope.tone === "safe"
+                ? "border-emerald-400/30 bg-emerald-400/10 text-emerald-300"
+                : "border-border bg-muted text-muted-foreground"
+          }`}>
+            {writeScope.label}
+          </span>
+        </div>
+        <DialogDescription className="break-all">{candidate.name || "粘贴内容"}</DialogDescription>
+      </DialogHeader>
       {candidate.kind === "project" && <ProjectSummary current={workspace} candidate={candidate} />}
       {candidate.kind === "factory" && <FactorySummary layout={candidate.layout} workspace={workspace} />}
       {candidate.kind === "assembly" && <AssemblySummary definition={candidate.assembly} workspace={workspace} />}
@@ -323,6 +346,8 @@ export default function WorkbenchImportPreview({ candidate, workspace, gcodeTarg
       </>}
       {(candidate.kind === "milo-bom" || candidate.kind === "so101-bom") && candidate.source && <p className="break-all text-xs text-muted-foreground">采购清单来源 · {candidate.source}</p>}
       {editable && <>
+        {candidate.kind === "materials" && candidate.bomPackages && !checked.issue &&
+          <p className="text-sm">随清单安装 {checked.bomAdded} 个新设备修订，复用 {candidate.bomPackages.length - (checked.bomAdded ?? 0)} 个已有修订。装配草稿需单独保存。</p>}
         <p className="text-sm">{candidate.kind === "manual" ? "手册正文将存入当前工程的“物料与手册”，供后续绑定或建立设备模型。" : `将在“物料与手册”中合并 ${candidate.rows.length} 条记录。可逐项核对数量、单位与来源。`}</p>
         {candidate.kind === "manual" && <label><span className="field-label">手册标题</span>
           <Input required disabled={busy} value={draft.title} onChange={(event) => setEdit({ ...draft, title: event.target.value })} />

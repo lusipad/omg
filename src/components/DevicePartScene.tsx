@@ -9,6 +9,12 @@ import { makePartMesh } from "./device-part-geometry";
 
 type Slot = { id: string; label: string; quantity: number; total?: string; shape?: CompositionShape; missing: boolean };
 const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(n, high));
+const spreadPresets = [
+  { label: "合拢", value: 0 },
+  { label: "适中", value: 65 },
+  { label: "展开", value: 100 },
+] as const;
+
 function mountScene(host: HTMLDivElement, renderer: THREE.WebGLRenderer, slots: Slot[], choose: (id: string) => void) {
   const scene = new THREE.Scene(), camera = new THREE.OrthographicCamera(-4, 4, 3, -3, .03, 180);
   scene.background = new THREE.Color(0x172421);
@@ -167,13 +173,30 @@ export default function DevicePartScene({ parts, installed, parentQuantity, onCh
   useEffect(() => { scene.current?.setSpread(spread); }, [spread, slots]);
   return <div className="min-w-0">
     <div ref={host} aria-label="三维槽位示意" className="relative h-64 min-w-0 overflow-hidden bg-[#172421] sm:h-72" />
-    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 border-t px-2 py-1.5 text-xs">
-      <label className="flex min-w-[min(100%,10rem)] flex-1 items-center gap-2"><span className="shrink-0">分离程度</span>
+    <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5 border-t bg-background/40 px-2.5 py-2 text-xs">
+      <label className="flex min-w-[min(100%,10rem)] flex-1 items-center gap-2"><span className="shrink-0 text-muted-foreground">分离程度</span>
         <input className="h-5 min-w-0 flex-1 accent-primary" type="range" min={0} max={100} step={1} value={spread} onChange={e => setSpread(e.currentTarget.valueAsNumber)} />
-        <output className="mono w-9 text-right text-muted-foreground">{spread}%</output>
+        <output className="mono w-9 text-right text-foreground">{spread}%</output>
       </label>
-      <Button size="sm" variant="ghost" type="button" onClick={() => scene.current?.reset()}><RotateCcw />复位视角</Button>
+      <div role="group" aria-label="分离程度预设" className="flex items-center gap-1">
+        {spreadPresets.map(preset => (
+          <button
+            key={preset.label}
+            type="button"
+            onClick={() => setSpread(preset.value)}
+            aria-pressed={spread === preset.value}
+            className={`rounded border px-1.5 py-0.5 text-[11px] transition-colors ${
+              spread === preset.value
+                ? "border-primary/40 bg-primary/15 text-primary"
+                : "border-transparent bg-secondary/60 text-muted-foreground hover:text-foreground"
+            }`}
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+      <Button size="sm" variant="ghost" type="button" className="h-7 px-2 text-xs" onClick={() => scene.current?.reset()}><RotateCcw className="size-3.5" />复位视角</Button>
     </div>
-    <p className="px-3 pb-2 text-[11px] text-muted-foreground">点选部件或槽位标签继续拆解。每个槽位显示一件代表件，线框表示外形待补。</p>
+    <p className="px-3 pb-2 text-[11px] text-muted-foreground">点选部件或槽位标签继续拆解；方向键旋转视角，Home 复位。每个槽位显示一件代表件，线框表示外形待补。</p>
   </div>;
 }

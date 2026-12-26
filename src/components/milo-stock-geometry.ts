@@ -1,21 +1,21 @@
 import { Box3, BufferAttribute, BufferGeometry, Color, DynamicDrawUsage, Mesh, MeshStandardMaterial, Sphere, Vector3 } from "three";
-import { MILO_STOCK, type MiloStockState } from "@contracts/milo-stock";
+import { MILO_STOCK, type MiloStockState, type StockGeometry } from "@contracts/milo-stock";
 import { depthColor } from "./milo-stock-drawing";
 
-const { columns, rows, cellSizeMm: cell, widthMm, heightMm, thicknessMm } = MILO_STOCK;
-const bottom = -thicknessMm;
 type Tint = [number, number, number];
 function tint(css: string, light = 1): Tint {
   const color = new Color(css).multiplyScalar(light);
   return [Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255)];
 }
-const surfaceTints = Array.from({ length: 201 }, (_, i) => tint(depthColor(i * thicknessMm / 200)));
-const wallTints = Array.from({ length: 201 }, (_, i) => tint(depthColor(Math.max(0.05, i * thicknessMm / 200)), 0.67));
+const surfaceTints = Array.from({ length: 201 }, (_, i) => tint(depthColor(i * MILO_STOCK.thicknessMm / 200)));
+const wallTints = Array.from({ length: 201 }, (_, i) => tint(depthColor(Math.max(0.05, i * MILO_STOCK.thicknessMm / 200)), 0.67));
 const shellTint = tint("#82938a"), bottomTint = tint("#64756c");
-const band = (z: number) => z >= 0 ? 0 : Math.max(1, Math.min(200, Math.round(-z / thicknessMm * 200)));
 
 /** 格心 Z 定义该 0.5 mm 方柱的水平顶面，所有坐标均为工件坐标（mm）。 */
-export function createMiloStockMesh() {
+export function createMiloStockMesh(stock: StockGeometry = MILO_STOCK) {
+  const { columns, rows, cellSizeMm: cell, widthMm, heightMm, thicknessMm } = stock;
+  const bottom = Math.fround(-thicknessMm);
+  const band = (z: number) => z >= 0 ? 0 : Math.max(1, Math.min(200, Math.round(-z / thicknessMm * 200)));
   const geometry = new BufferGeometry();
   const material = new MeshStandardMaterial({ vertexColors: true, roughness: 0.73, metalness: 0.12 });
   const mesh = new Mesh(geometry, material);
@@ -129,6 +129,8 @@ export function createMiloStockMesh() {
 
   function update(frame: MiloStockState) {
     const heights = frame.heights;
+    if (frame.columns !== columns || frame.rows !== rows || frame.cellSizeMm !== cell || heights.length !== snapshot.length ||
+        (frame.geometry && frame.geometry.thicknessMm !== thicknessMm)) throw new Error("加工帧与毛坯网格尺寸不一致。");
     if (heights === lastBuffer && frame.revision === lastRevision) return;
     const initialized = !!lastBuffer;
     lastBuffer = heights; lastRevision = frame.revision;

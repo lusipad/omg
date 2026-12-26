@@ -2,12 +2,14 @@ import servoLibrary from "../public/modelica/library.json";
 import linearLibrary from "../public/modelica/linear-library.json";
 import motorLibrary from "../public/modelica/motor-library.json";
 import contourLibrary from "../public/modelica/contour-library.json";
+import cutFeedLibrary from "../public/modelica/cut-feed-library.json";
 import factoryLibrary from "../public/modelica/factory-library.json";
 import feedTrackingLibrary from "../public/modelica/feed-tracking-library.json";
 import servoManifest from "../public/modelica/runtime/manifest.json";
 import feedManifest from "../public/modelica/runtime/feed-axis.json";
 import motorManifest from "../public/modelica/runtime/motor-axis.json";
 import contourManifest from "../public/modelica/runtime/contour-axis.json";
+import cutFeedManifest from "../public/modelica/runtime/cut-feed-axis.json";
 import factoryManifest from "../public/modelica/runtime/factory-models.json";
 import feedTrackingManifest from "../public/modelica/runtime/feed-tracking-axis.json";
 import { parseUnitSpec, type Dimension } from "./units";
@@ -556,30 +558,40 @@ const MODELS: readonly RegisteredModel[] = [
       wasmSha256: motorManifest.wasmSha256,
     },
   },
-  {
-    id: contourLibrary.assembly.id,
-    version: contourLibrary.version,
-    kind: "kernel",
-    category: "axis_kernel",
-    label: "三轴轮廓插补跟随误差轴内核",
-    simPurpose: {
-      tier: "dynamics",
+  ...[
+    {
+      library: contourLibrary, manifest: contourManifest, artifact: "contour-axis.wasm",
+      label: "三轴轮廓插补跟随误差轴内核",
       summary: "接受时变位置参考 `referenceMm` 跟踪 G 代码轮廓轨迹，计算单轴动态跟随误差。",
       includedScope: ["一阶线性保持参考轨迹", "三状态电磁-机械轴动态"],
       excludedScope: ["刀具切削载荷与几何误差补偿"],
     },
-    parameters: Object.entries(contourLibrary.assembly.parameters).map(([key, spec]) =>
+    {
+      library: cutFeedLibrary, manifest: cutFeedManifest, artifact: "cut-feed-axis.wasm",
+      label: "带切削反力与工件减重的进给轴内核",
+      summary: "按各轴有符号切削反力与剩余移动质量，连续求解电机电流、转矩和进给位置。",
+      includedScope: ["切削反力折算", "去料后的等效转动惯量", "移除的切屑与工作台同速"],
+      excludedScope: ["切屑喷射反冲、丝杠柔性和间隙"],
+    },
+  ].map(({ library, manifest, artifact, label, ...scope }): RegisteredModel => ({
+    id: library.assembly.id,
+    version: library.version,
+    kind: "kernel",
+    category: "axis_kernel",
+    label,
+    simPurpose: { tier: "dynamics", ...scope },
+    parameters: Object.entries(library.assembly.parameters).map(([key, spec]) =>
       param(key, key, spec.unit, { positive: key !== "bearingViscousNmS", min: key === "bearingViscousNmS" ? 0 : undefined }),
     ),
     ports: [
-      ...Object.entries(contourLibrary.assembly.inputs).map(([id, unit]) => ({
+      ...Object.entries(library.assembly.inputs).map(([id, unit]) => ({
         id,
-        label: "轨迹位置指令",
+        label: id === "forceN" ? "轴向切削反力" : id === "removedMassKg" ? "累计去料质量" : "轨迹位置指令",
         causality: "input" as const,
         domain: "signal" as const,
         variables: [{ name: id, type: "Real" as const, unit }],
       })),
-      ...Object.entries(contourLibrary.assembly.outputs).map(([id, unit]) => ({
+      ...Object.entries(library.assembly.outputs).map(([id, unit]) => ({
         id,
         label: id,
         causality: "output" as const,
@@ -589,14 +601,14 @@ const MODELS: readonly RegisteredModel[] = [
     ],
     solver: {
       runtime: "modelica_wasm",
-      artifact: "contour-axis.wasm",
-      method: contourManifest.integrator.method,
-      stepUs: contourManifest.integrator.stepUs,
-      compiler: contourManifest.compiler,
-      msl: contourManifest.msl,
-      wasmSha256: contourManifest.wasmSha256,
+      artifact,
+      method: manifest.integrator.method,
+      stepUs: manifest.integrator.stepUs,
+      compiler: manifest.compiler,
+      msl: manifest.msl,
+      wasmSha256: manifest.wasmSha256,
     },
-  },
+  })),
   {
     id: feedTrackingLibrary.assembly.id,
     version: feedTrackingLibrary.version,
@@ -649,7 +661,7 @@ const REGISTRY = new Map<string, RegisteredModel>(MODELS.map((model) => [modelKe
 // 启动自检：确保注册表与只读 Modelica 清单和 WASM manifest 完全对齐
 (function verifyRegistryAlignment() {
   assertAligned(REGISTRY.size === MODELS.length, "存在重复的模型 ID 与版本。");
-  const checks: Array<[ModelReference, readonly string[], readonly string[]]> = [
+  const checks: Array<[ModelReference, readonly string[], readonly string[], Record<string, string>?]> = [
     [
       { id: servoLibrary.assembly.id, version: servoLibrary.version },
       servoManifest.parameters,
@@ -669,6 +681,13 @@ const REGISTRY = new Map<string, RegisteredModel>(MODELS.map((model) => [modelKe
       { id: contourLibrary.assembly.id, version: contourLibrary.version },
       contourManifest.parameters,
       contourManifest.outputs,
+      contourManifest.inputs,
+    ],
+    [
+      { id: cutFeedManifest.model, version: cutFeedManifest.version },
+      cutFeedManifest.parameters,
+      cutFeedManifest.outputs,
+      cutFeedManifest.inputs,
     ],
     [
       { id: feedTrackingLibrary.assembly.id, version: feedTrackingLibrary.version },
@@ -676,9 +695,14 @@ const REGISTRY = new Map<string, RegisteredModel>(MODELS.map((model) => [modelKe
       feedTrackingManifest.outputs,
     ],
   ];
-  for (const [ref, expectedParams, expectedOutputs] of checks) {
+  for (const [ref, expectedParams, expectedOutputs, inputs] of checks) {
     const model = REGISTRY.get(modelKey(ref));
     assertAligned(Boolean(model), `缺少内核 ${modelKey(ref)}`);
+    if (inputs) {
+      const ports = model!.ports.filter(p => p.causality === "input");
+      assertAligned(ports.length === Object.keys(inputs).length && ports.every(p => inputs[p.id] === p.variables[0].unit),
+        `${modelKey(ref)} 输入列表或单位与 manifest 不一致`);
+    }
     const actualParams = model!.parameters.map((p) => p.key);
     assertAligned(
       actualParams.length === expectedParams.length && actualParams.every((k, i) => k === expectedParams[i]),

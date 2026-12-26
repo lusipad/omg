@@ -79,8 +79,14 @@ export function deviceCompositionClosure(packages: readonly DevicePackage[], roo
 }
 
 export interface DeviceDemand { packageKey: string; quantity: number }
-export interface DeviceRollupRow { packageKey: string; status: "leaf" | "unknown" | "missing"; quantity: string }
+export interface DeviceRollupRow { packageKey: string; status: "leaf" | "unknown" | "missing"; quantity: string; netMassKg?: number }
 export interface DeviceRollup { complete: boolean; leafQuantity: string; rows: DeviceRollupRow[] }
+
+// 设备包解析时已逐格校验净重。按件保存，不能随总成用量倍乘。
+export function machinedBomMass(pkg?: DevicePackage) {
+  const mass = pkg?.machined && pkg.parameters?.massKg;
+  return mass?.status === "derived" && typeof mass.value === "number" ? { netMassKg: mass.value } : {};
+}
 
 export function rollupDeviceParts(packages: readonly DevicePackage[], roots: readonly DeviceDemand[]): DeviceRollup {
   const { reached, finished } = compositionGraph(packages, roots.map(root => root.packageKey));
@@ -103,20 +109,40 @@ export function rollupDeviceParts(packages: readonly DevicePackage[], roots: rea
     const count = counts.get(key)!;
     if (status === "leaf") leafQuantity += count;
     else complete = false;
-    rows.push({ packageKey: key, status, quantity: String(count) });
+    rows.push({ packageKey: key, status, quantity: String(count), ...machinedBomMass(pkg) });
   }
   return { complete, leafQuantity: String(leafQuantity), rows };
 }
 
-export function compositionRollupCsv(report: DeviceRollup): string {
-  function csvField(value: string) {
-    const literal = /^[\s\p{Cc}\p{Cf}]*[=+@-]/u.test(value.normalize("NFKC")) ? "'" + value : value;
-    return /[,"\r\n]/.test(literal) ? '"' + literal.replaceAll('"', '""') + '"' : literal;
+export function bomCsvField(value: string, target: "download" | "preview") {
+  const literal = target === "download" && /^[\s\p{Cc}\p{Cf}]*[=+@-]/u.test(value.normalize("NFKC")) ? "'" + value : value;
+  return /[,"\r\n]/.test(literal) ? '"' + literal.replaceAll('"', '""') + '"' : literal;
+}
+
+function unitGrams(massKg?: number) {
+  return massKg === undefined ? "" : (massKg * 1000).toFixed(6);
+}
+
+export function partsBomToCsv(rows: readonly (DeviceRollupRow | { label: string; packageKey: string; quantity: number | string; netMassKg?: number })[], target: "download" | "preview" = "download"): string {
+  const includeMass = rows.some(row => row.netMassKg !== undefined);
+  const lines = ["名称,制造商,型号,设备修订,数量,单位,明细状态" + (includeMass ? ",单件净重(g)" : "")];
+  for (const row of rows) {
+    const [maker, model, revision] = packageIdentityFields(row.packageKey) ?? ["", row.packageKey, ""];
+    const cells = ["label" in row ? row.label : model, maker, model, revision, String(row.quantity), "件", "status" in row ? row.status : ""];
+    if (includeMass) cells.push(unitGrams(row.netMassKg));
+    lines.push(cells.map(value => bomCsvField(value, target)).join(","));
   }
-  const lines = ["manufacturer,model,revision,status,quantity"];
+  return lines.join("\r\n");
+}
+
+export function compositionRollupCsv(report: DeviceRollup): string {
+  const includeMass = report.rows.some(row => row.netMassKg !== undefined);
+  const lines = ["manufacturer,model,revision,status,quantity" + (includeMass ? ",unit_net_mass_g" : "")];
   for (const row of report.rows) {
     const identity = packageIdentityFields(row.packageKey) ?? ["", row.packageKey, ""];
-    lines.push([...identity, row.status, row.quantity].map(csvField).join(","));
+    const cells = [...identity, row.status, row.quantity];
+    if (includeMass) cells.push(unitGrams(row.netMassKg));
+    lines.push(cells.map(value => bomCsvField(value, "download")).join(","));
   }
   return lines.join("\r\n") + "\r\n";
 }

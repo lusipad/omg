@@ -1,5 +1,5 @@
 import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
-import { Box, Check, Download, ExternalLink, FileUp, Layers3, Play } from "lucide-react";
+import { AlertTriangle, Box, Check, Download, ExternalLink, FileUp, Layers3, Play } from "lucide-react";
 import { assembleMiloAxis, getMiloAxisRequirements, miloAxisIds, type MiloAxisId, type MiloBom } from "@contracts/milo-bom";
 import { MILO_MACHINE, MILO_MAX_PROGRAM_CHARS, MiloProgramError, miloDemoGcode, planMiloProgram, type MiloMotionPlan } from "@contracts/milo-motion";
 import { initialMiloWorkspace, type MiloWorkspaceState } from "@contracts/milo-workspace";
@@ -67,12 +67,12 @@ function AxisCard({ axis, state, onAssemble, onRemove }: { axis: MiloAxisId; sta
       </span>
     </div>
     {!!missing.length && <ul className="space-y-1 text-xs leading-5 text-amber-300">{missing.map((item) => <li key={item.name}>{item.label}还差 {item.shortfall} 件</li>)}</ul>}
-    <div className="flex flex-wrap gap-1">
-      <Button size="sm" variant={installed ? "secondary" : "outline"} disabled={installed || !state.bom || missing.length > 0} onClick={onAssemble}>
+    {state.bom && <div className="flex flex-wrap gap-1">
+      <Button size="sm" variant={installed ? "secondary" : "outline"} disabled={installed || missing.length > 0} onClick={onAssemble}>
         {installed ? <Check /> : <Layers3 />}{installed ? `${axis} 轴已装配` : `装配 ${axis} 轴`}
       </Button>
       {installed && <Button size="sm" variant="ghost" onClick={onRemove}>卸下 {axis} 轴</Button>}
-    </div>
+    </div>}
     {state.bom && <details className="border-t pt-2">
       <summary className="cursor-pointer text-xs font-medium">关键件明细（{parts.length}）</summary>
       <p className="my-2 text-[11px] leading-5 text-muted-foreground">已占为其他轴用量，新增为装配本轴还需占用的数量。X、Y 共用一块滑台板。</p>
@@ -105,6 +105,8 @@ export default function MiloWorkbench({ workspace, onChange, onImportFile, onImp
   const ready = !!state.bom && !pendingAxes.length;
   const hasDraft = !!state.program.trim();
   const currentRun = ready && run?.source === state.program ? run : null;
+  const shownRun = ready ? run : null;
+  const staleRun = !!shownRun && !currentRun;
   const selectedSource = state.program === pocketSource ? "pocket" : state.program === miloDemoGcode ? "linear" : "draft";
   useLayoutEffect(() => { if (run && run.id > 0) playback.current?.scrollIntoView({ block: "start" }); }, [run]);
 
@@ -147,24 +149,44 @@ export default function MiloWorkbench({ workspace, onChange, onImportFile, onImp
     }
   }
 
-  function locateIssue() {
+  function locateLine(line: number | null, column?: number) {
     const input = editor.current;
-    if (!input || !programIssue?.line) return;
-    const lines = input.value.split("\n"), i = programIssue.line - 1, column = Math.max(0, (programIssue.column ?? 1) - 1);
+    if (!input) return;
+    const lines = input.value.split("\n"), i = (line ?? 1) - 1;
     const lineStart = lines.slice(0, i).reduce((offset, line) => offset + line.length + 1, 0);
-    const offset = lineStart + Math.min(column, lines[i]?.length ?? 0);
-    input.focus(); input.setSelectionRange(offset, Math.min(offset + 1, input.value.length));
+    const length = lines[i]?.length ?? 0;
+    const offset = lineStart + Math.min(Math.max(0, (column ?? 1) - 1), length);
+    input.focus({ preventScroll: true });
+    input.setSelectionRange(offset, column ? offset + 1 : lineStart + length);
+    input.scrollTop = i * parseFloat(getComputedStyle(input).lineHeight) - input.clientHeight / 2;
+    input.scrollIntoView({ block: "center" });
   }
 
-  const replay = currentRun && <div ref={playback} className="scroll-mt-3"><Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">正在打开三轴轨迹…</p>}>
-    <MotionBench key={currentRun.id} plan={currentRun.plan} />
-  </Suspense></div>;
   return <section className="min-w-0 space-y-4" aria-label="Milo v1.5 三轴铣床">
-    {initialPlan && replay}
-    <section className="surface min-w-0 space-y-3 p-4 sm:p-5">
+    {staleRun && (
+      <div role="status" className="surface flex flex-wrap items-center justify-between gap-2 border-amber-500/40 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200">
+        <span className="inline-flex items-center gap-2">
+          <AlertTriangle className="size-4 shrink-0 text-amber-300" />
+          <span>G 代码已修改，下方仍展示上次运行轨迹（待重跑）。</span>
+        </span>
+        <Button size="sm" variant="secondary" disabled={!state.program.trim()} onClick={execute}>
+          <Play />按当前程序重跑
+        </Button>
+      </div>
+    )}
+    {shownRun && <div ref={playback} className="scroll-mt-32"><Suspense fallback={<p role="status" className="p-4 text-sm text-muted-foreground">正在打开三轴轨迹…</p>}>
+      <MotionBench key={shownRun.id} plan={shownRun.plan} source={shownRun.source} onEdit={locateLine} />
+    </Suspense></div>}
+    <details className="surface min-w-0" open={!ready}>
+      <summary className="cursor-pointer px-4 py-3 font-semibold sm:px-5">
+        {initialPlan ? "采购清单与装配" : "Milo v1.5 三轴铣床"}
+        <span className="ml-2 inline-block text-xs font-normal text-muted-foreground">{state.bom ? `已装配 ${state.assembled.length} / 3 轴` : "等待采购清单"}</span>
+      </summary>
+      <div className="grid min-w-0 gap-4 border-t p-4 sm:p-5">
+    <section className="min-w-0 space-y-3">
       {!initialPlan && <>
-        <h2 className="flex items-center gap-2 text-lg font-semibold"><Box className="size-5 text-primary" />Milo v1.5 三轴铣床</h2>
-        <p className="text-sm leading-6 text-muted-foreground">导入 Millennium Machines 采购清单，核对三轴运动与驱动关键件，再用 G 代码仿真工作台与主轴座的联动。</p>
+        <h2 className="flex items-center gap-2 text-lg font-semibold"><Box className="size-5 text-primary" />{state.bom ? "核对物料" : "先载入采购清单"}</h2>
+        <p className="text-sm leading-6 text-muted-foreground">根据清单核对各轴所需的关键件。装好三轴后，运行 G 代码查看刀路与切深。</p>
       </>}
       {onImportFile && <div className="flex flex-wrap gap-2">
         {onImportText && <>
@@ -186,10 +208,12 @@ export default function MiloWorkbench({ workspace, onChange, onImportFile, onImp
       </div>
     </section>
 
-    <section className="surface min-w-0 p-4 sm:p-5" aria-label="逐轴装配">
-      <div className="mb-3 flex flex-wrap items-baseline justify-between gap-1"><h3 className="text-base font-semibold">逐轴装配</h3><span className="mono text-xs text-muted-foreground">已装配 {state.assembled.length} / 3 轴</span></div>
-      <div className="grid min-w-0 gap-3 lg:grid-cols-3">{miloAxisIds.map((axis) => <AxisCard key={axis} axis={axis} state={state} onAssemble={() => assemble(axis)} onRemove={() => removeAxis(axis)} />)}</div>
+    <section className="min-w-0" aria-label="逐轴装配">
+      <h3 className="mb-3 text-base font-semibold">逐轴装配</h3>
+      <div className={`grid min-w-0 gap-3 ${state.bom ? "lg:grid-cols-3" : "grid-cols-3"}`}>{miloAxisIds.map((axis) => <AxisCard key={axis} axis={axis} state={state} onAssemble={() => assemble(axis)} onRemove={() => removeAxis(axis)} />)}</div>
     </section>
+      </div>
+    </details>
 
     <section id="milo-pocket" className="surface min-w-0 space-y-3 p-4 sm:p-5" aria-label="G 代码控制">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -218,10 +242,10 @@ export default function MiloWorkbench({ workspace, onChange, onImportFile, onImp
         {hasDraft && <details><summary className="cursor-pointer text-xs font-medium">查看已保存的程序</summary>
           <pre className="mono mt-2 max-h-48 overflow-auto rounded-md border p-3 text-xs">{state.program}</pre></details>}
       </div> : <>
-        <p className="text-xs leading-5 text-muted-foreground">程序从工件坐标 {miloAxisIds.map((axis, i) => axis + MILO_MACHINE.initialWorkMm[i]).join(" ")} 起步。G17 选 XY 平面，G2 顺时针、G3 逆时针。I、J 为相对圆弧起点的圆心偏移，进给 F 以 mm/min 计。</p>
         <p className="text-xs leading-5 text-muted-foreground">曲线为理想开环步进规划值，按参考固件的轴限速与加速度计算，每个运动段起止时停稳。</p>
         <details className="text-xs leading-5 text-muted-foreground">
-          <summary className="cursor-pointer text-foreground">工件零点与行程</summary>
+          <summary className="cursor-pointer text-foreground">程序格式、工件零点与行程</summary>
+          <p className="mt-1.5">程序从工件坐标 {miloAxisIds.map((axis, i) => axis + MILO_MACHINE.initialWorkMm[i]).join(" ")} 起步。G17 选 XY 平面，G2 顺时针、G3 逆时针。I、J 为相对圆弧起点的圆心偏移，进给 F 以 mm/min 计。</p>
           <p className="mt-1.5">当前虚拟装夹的工件零点位于机床坐标 {miloAxisIds.map((axis, i) => axis + MILO_MACHINE.workOriginMachineMm[i]).join(" ")} mm。</p>
           <p>仿真假定平底刀已旋转，G0 只做定位，G1、G2、G3 进给时按刀刃扫过的体积去料。</p>
           <p>M208 机床坐标范围为 {miloAxisIds.map((axis, i) => `${axis} [${MILO_MACHINE.minMm[i]}, ${MILO_MACHINE.maxMm[i]}]`).join("，")} mm。</p>
@@ -236,9 +260,8 @@ export default function MiloWorkbench({ workspace, onChange, onImportFile, onImp
       </>}
       {programIssue && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-destructive">
         <span className="whitespace-pre-line break-words">{programIssue.message}</span>
-        {ready && programIssue.line && <Button size="sm" variant="outline" onClick={locateIssue}>定位到第 {programIssue.line} 行</Button>}
+        {ready && programIssue.line && <Button size="sm" variant="outline" onClick={() => locateLine(programIssue.line ?? null, programIssue.column)}>定位到第 {programIssue.line} 行</Button>}
       </div>}
     </section>
-    {!initialPlan && replay}
   </section>;
 }

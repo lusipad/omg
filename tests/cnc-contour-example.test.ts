@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { resolveContourAxes, resolveContourMount } from "../contracts/cnc-contour";
+import { mountContourMotors, resolveContourAxes, resolveContourMount } from "../contracts/cnc-contour";
 import { upsertFactoryLayout } from "../contracts/factory";
 import { factoryStructureSnapshot } from "../contracts/factory-structure";
 import { buildServoMotor, installMotorOnFactoryAxis } from "../contracts/motor-assembly";
@@ -50,6 +50,17 @@ it("试跑优先沿用已保存在 X 轴的确切电机修订，保留原有工�
   expect(machine.axes.map(a => [a.motorKey, a.parameters.rotorInertiaKgM2])).toEqual(Array(3).fill([packageKey(chosen), .00006]));
   expect(trialLayout.resources.find(r => r.id === "cnc-b")).toEqual(old.layout.resources.find(r => r.id === "cnc-b"));
   expect(JSON.stringify(prior)).toBe(before);
+});
+
+it("试跑已装齐不同修订的机床时，保留三个电机位置和原有轴修订", () => {
+  const complete = mountContourMotors(stock, layout, id, packageKey(first), "三轴", contourTemplate);
+  const mixed = installMotorOnFactoryAxis(complete.workspace, complete.layout, id, "x", packageKey(chosen), "换 X");
+  const current = upsertFactoryLayout(mixed.workspace, mixed.layout);
+  const trial = prepareContourTrial(current, sample, id, program);
+  const restored = resolveContourMount(trial.workspace, trial.workspace.factories![0], id);
+  expect(restored.mounts.map(m => m.motorKey)).toEqual([chosen, first, first].map(packageKey));
+  expect(restored.root.revision).toBe("换 X");
+  expect(trial.note).toMatch(/各轴/);
 });
 
 it("仅有设备库时采用唯一兼容电机，多种同名修订则保留所有选项等用户选择", () => {

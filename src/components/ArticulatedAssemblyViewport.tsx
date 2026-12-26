@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { Layers, Pause, Play, RotateCcw, Save, Sliders, Sparkles } from "lucide-react";
@@ -11,6 +11,7 @@ import { packageKey } from "@contracts/twin-device";
 import type { TwinWorkspace } from "@contracts/twin-simulation";
 import { Button } from "@/components/ui/button";
 import { createPrimitivePartGroup, disposeGroupResources } from "./primitive-part-mesh";
+import "./FocusedBench.css";
 
 export interface ArticulatedAssemblyViewportProps {
   workspace: TwinWorkspace;
@@ -52,6 +53,7 @@ export default function ArticulatedAssemblyViewport({
     labelEls: Map<string, HTMLButtonElement>;
     paint: () => void;
     fitCamera: () => void;
+    fittedStamp: string;
   } | null>(null);
 
   const [internalSelected, setInternalSelected] = useState<string>("");
@@ -68,11 +70,12 @@ export default function ArticulatedAssemblyViewport({
     () => `${assembly.id}:${assembly.nodes.map((n) => `${n.id}=${n.packageKey}`).join(",")}`,
     [assembly],
   );
+  const commandStamp = assemblyStamp + JSON.stringify(assembly.commands);
   const [motionState, setMotionState] = useState<{
     stamp: string;
     commands: Record<string, number>;
     autoDemo: boolean;
-  }>(() => ({ stamp: assemblyStamp, commands: { ...assembly.commands }, autoDemo: false }));
+  }>(() => ({ stamp: commandStamp, commands: assembly.commands, autoDemo: false }));
 
   const [explodePct, setExplodePct] = useState(0);
   const [subtreeOnly, setSubtreeOnly] = useState(false);
@@ -80,34 +83,31 @@ export default function ArticulatedAssemblyViewport({
   const [showLabels, setShowLabels] = useState(true);
   const [meshRevision, setMeshRevision] = useState(0);
 
-  const localCommands = useMemo(
-    () => (motionState.stamp === assemblyStamp ? motionState.commands : assembly.commands),
-    [motionState, assemblyStamp, assembly.commands],
-  );
-  const autoDemo = motionState.stamp === assemblyStamp ? motionState.autoDemo : false;
+  const localCommands = motionState.stamp === commandStamp ? motionState.commands : assembly.commands;
+  const autoDemo = motionState.stamp === commandStamp && motionState.autoDemo;
 
   const setLocalCommands = useCallback(
     (updater: Record<string, number> | ((prev: Record<string, number>) => Record<string, number>)) => {
       setMotionState((prev) => {
-        const baseCmds = prev.stamp === assemblyStamp ? prev.commands : assembly.commands;
-        const baseDemo = prev.stamp === assemblyStamp ? prev.autoDemo : false;
+        const baseCmds = prev.stamp === commandStamp ? prev.commands : assembly.commands;
+        const baseDemo = prev.stamp === commandStamp && prev.autoDemo;
         const nextCmds = typeof updater === "function" ? updater(baseCmds) : updater;
-        return { stamp: assemblyStamp, commands: nextCmds, autoDemo: baseDemo };
+        return { stamp: commandStamp, commands: nextCmds, autoDemo: baseDemo };
       });
     },
-    [assemblyStamp, assembly.commands],
+    [commandStamp, assembly.commands],
   );
 
   const setAutoDemo = useCallback(
     (updater: boolean | ((prev: boolean) => boolean)) => {
       setMotionState((prev) => {
-        const baseCmds = prev.stamp === assemblyStamp ? prev.commands : assembly.commands;
-        const baseDemo = prev.stamp === assemblyStamp ? prev.autoDemo : false;
+        const baseCmds = prev.stamp === commandStamp ? prev.commands : assembly.commands;
+        const baseDemo = prev.stamp === commandStamp && prev.autoDemo;
         const nextDemo = typeof updater === "function" ? updater(baseDemo) : updater;
-        return { stamp: assemblyStamp, commands: baseCmds, autoDemo: nextDemo };
+        return { stamp: commandStamp, commands: baseCmds, autoDemo: nextDemo };
       });
     },
-    [assemblyStamp, assembly.commands],
+    [commandStamp, assembly.commands],
   );
 
   const activeCommands = externalCommands ?? localCommands;
@@ -211,12 +211,13 @@ export default function ArticulatedAssemblyViewport({
       renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     } catch {
       container.innerHTML =
-        '<div class="grid h-full place-items-center p-4 text-center text-xs text-muted-foreground">当前浏览器或无头环境暂不支持 WebGL 三维渲染，仍可查看右侧运动学参数与安装坐标。</div>';
+        '<div class="grid h-full place-items-center p-4 text-center text-xs text-muted-foreground">当前浏览器不支持 WebGL，仍可调整关节并查看末端坐标。</div>';
       return;
     }
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x111a18);
+    scene.background = new THREE.Color(0x13171e);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
 
     const camera = new THREE.PerspectiveCamera(38, 1.5, 2, 18_000);
     camera.up.set(0, 0, 1);
@@ -230,7 +231,7 @@ export default function ArticulatedAssemblyViewport({
     canvas.className = "block h-full w-full touch-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-primary";
     canvas.tabIndex = 0;
     canvas.setAttribute("role", "img");
-    canvas.setAttribute("aria-label", `${assembly.name} 可动机械与爆炸三维视图`);
+    canvas.setAttribute("aria-description", "方向键旋转，加减键缩放，Home 键复位。");
 
     const labelsOverlay = document.createElement("div");
     labelsOverlay.className = "pointer-events-none absolute inset-0 overflow-hidden";
@@ -245,25 +246,31 @@ export default function ArticulatedAssemblyViewport({
     controls.maxDistance = 6000;
     controls.update();
 
-    scene.add(new THREE.HemisphereLight(0xf2fffb, 0x3b4d46, 1.55));
-    const keyLight = new THREE.DirectionalLight(0xfffcf2, 1.9);
+    scene.add(new THREE.HemisphereLight(0xf4f7ff, 0x5c6b84, 1.7));
+    const keyLight = new THREE.DirectionalLight(0xfff5e9, 2.2);
     keyLight.position.set(420, -480, 760);
     keyLight.castShadow = true;
+    Object.assign(keyLight.shadow.camera, { left: -520, right: 520, top: 520, bottom: -520, far: 2200 });
+    keyLight.shadow.camera.updateProjectionMatrix();
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.normalBias = 0.6;
     scene.add(keyLight);
-    const fillLight = new THREE.DirectionalLight(0xbbe8dc, 0.9);
+    const fillLight = new THREE.DirectionalLight(0xb5d3ff, 1.4);
     fillLight.position.set(-480, 420, 320);
     scene.add(fillLight);
 
-    const grid = new THREE.GridHelper(1600, 32, 0x365247, 0x1e302a);
+    const grid = new THREE.GridHelper(1600, 32, 0x485976, 0x283140);
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -18;
+    grid.renderOrder = -1;
+    grid.material.depthWrite = false;
     scene.add(grid);
 
     const partsGroup = new THREE.Group();
     scene.add(partsGroup);
 
     const leaderMat = new THREE.LineDashedMaterial({
-      color: 0x6ce5c2,
+      color: 0xff925d,
       dashSize: 10,
       gapSize: 6,
       transparent: true,
@@ -344,11 +351,9 @@ export default function ArticulatedAssemblyViewport({
       if (box.isEmpty()) return;
       const center = box.getCenter(new THREE.Vector3());
       const size = box.getSize(new THREE.Vector3());
-      const radius = Math.max(size.length() * 0.5, 110);
-      const vFovRad = (camera.fov * Math.PI) / 180;
-      const hFovRad = 2 * Math.atan(Math.tan(vFovRad / 2) * Math.max(camera.aspect, 0.75));
-      const minFov = Math.min(vFovRad, hFovRad);
-      const dist = Math.max((radius / Math.sin(minFov / 2)) * 1.12, Math.max(size.x, size.y, size.z) * 1.45);
+      const radius = Math.max(size.length() * 0.5, 30);
+      const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * Math.min(1, camera.aspect);
+      const dist = radius * 1.05 / Math.sin(Math.atan(slope));
       const dir = new THREE.Vector3(0.68, -0.78, 0.52).normalize();
       controls.target.copy(center);
       camera.position.copy(center).addScaledVector(dir, dist);
@@ -403,6 +408,21 @@ export default function ArticulatedAssemblyViewport({
 
     canvas.addEventListener("pointerdown", onPointerDown);
     canvas.addEventListener("pointerup", onPointerUp);
+    function onKey(event: KeyboardEvent) {
+      switch (event.key) {
+        case "ArrowLeft": controls.rotateLeft(0.13); break;
+        case "ArrowRight": controls.rotateLeft(-0.13); break;
+        case "ArrowUp": controls.rotateUp(0.13); break;
+        case "ArrowDown": controls.rotateUp(-0.13); break;
+        case "+":
+        case "=": controls.dollyIn(0.84); break;
+        case "-": controls.dollyOut(0.84); break;
+        case "Home": fitCamera(); break;
+        default: return;
+      }
+      event.preventDefault();
+    }
+    canvas.addEventListener("keydown", onKey);
 
     sceneCtxRef.current = {
       scene,
@@ -417,6 +437,7 @@ export default function ArticulatedAssemblyViewport({
       labelEls,
       paint,
       fitCamera,
+      fittedStamp: "",
     };
 
     resize();
@@ -428,6 +449,7 @@ export default function ArticulatedAssemblyViewport({
       controls.dispose();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointerup", onPointerUp);
+      canvas.removeEventListener("keydown", onKey);
       disposeGroupResources(partsGroup);
       leaderLinesObj.geometry.dispose();
       leaderMat.dispose();
@@ -435,11 +457,16 @@ export default function ArticulatedAssemblyViewport({
       (tcpMarker.material as THREE.Material).dispose();
       grid.geometry.dispose();
       (grid.material as THREE.Material).dispose();
+      keyLight.shadow.dispose();
       labelsOverlay.innerHTML = "";
       canvas.remove();
       renderer.dispose();
       renderer.forceContextLoss();
     };
+  }, [selectNode]);
+
+  useEffect(() => {
+    sceneCtxRef.current?.renderer.domElement.setAttribute("aria-label", `${assembly.name} 可动机械与爆炸三维视图`);
   }, [assembly.name, selectNode]);
 
   // Rebuild meshes when topology, package revisions, or selected highlight change
@@ -452,8 +479,6 @@ export default function ArticulatedAssemblyViewport({
     () => new Map(workspace.packages.map((p) => [packageKey(p), p])),
     [workspace.packages],
   );
-
-  const fittedStampRef = useRef<string>("");
 
   useEffect(() => {
     const ctx = sceneCtxRef.current;
@@ -485,7 +510,7 @@ export default function ArticulatedAssemblyViewport({
       pill.className = `pointer-events-auto absolute max-w-36 truncate rounded border px-1.5 py-0.5 text-[10px] font-medium shadow-sm transition-colors ${
         isSel
           ? "border-primary bg-primary text-primary-foreground"
-          : "border-[#4b6a5d] bg-[#12201b]/90 text-[#e6f3ea] hover:border-primary"
+          : "border-[#56647a] bg-[#151922]/95 text-foreground hover:border-primary"
       }`;
       pill.onclick = () => selectNode(node.path);
       ctx.labelsOverlay.append(pill);
@@ -493,8 +518,8 @@ export default function ArticulatedAssemblyViewport({
     }
 
     applyPosesAndPaint();
-    if (fittedStampRef.current !== assemblyStamp) {
-      fittedStampRef.current = assemblyStamp;
+    if (ctx.fittedStamp !== assemblyStamp) {
+      ctx.fittedStamp = assemblyStamp;
       ctx.fitCamera();
     }
   }, [structureKey, assemblyStamp, packagesMap, selectedId, selectNode, applyPosesAndPaint]);
@@ -504,151 +529,117 @@ export default function ArticulatedAssemblyViewport({
     applyPosesAndPaint();
   }, [solved, showLeaders, showLabels, explodePct, selectedId, applyPosesAndPaint]);
 
-  const selectedSolved = solved.nodes.find((n) => n.path === selectedId) ?? solved.nodes[0];
+  const selectedSolved = solved.nodes.find((n) => n.path === selectedId);
+  const canOperate = !externalCommands && solved.activeControls.length > 0;
+  const observation = <div className="min-w-0">
+    <span className="text-xs text-muted-foreground">末端坐标 · mm</span>
+    <div className="mono mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm font-semibold">
+      {solved.observationPointMm.map((value, i) => <span key={i}><span className="mr-1 text-primary">{"XYZ"[i]}</span>{formatNum(value)}</span>)}
+    </div>
+  </div>;
 
   return (
-    <section className={hideHeader ? "min-w-0 space-y-2.5" : "surface space-y-3 p-3 sm:p-4"} aria-label="可动与三维爆炸交互视口">
+    <section className={hideHeader ? "min-w-0 space-y-2" : "surface min-w-0 overflow-hidden"} aria-label="可动与三维爆炸交互视口">
       {!hideHeader && (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-          <div className="min-w-0">
-            <h3 className="flex items-center gap-2 text-sm font-semibold">
-              <Layers className="size-4 text-primary" />
-              <span>{assembly.name} · 三维可动装配与层级爆炸视图</span>
-            </h3>
-            <p className="text-[11px] text-muted-foreground">
-              共 {solved.nodes.length} 个实体部件 · {solved.activeControls.length} 个主动关节 · {solved.coupledControls.length} 个随动耦合副 · 支持实时机械运动与层级拆解
-            </p>
+        <header className="flex flex-wrap items-center justify-between gap-3 border-b p-3 sm:px-5 sm:py-4">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <h3 className="flex items-center gap-2 text-base font-semibold"><Layers className="size-4 text-primary" />装配预览</h3>
+            <span className="text-xs text-muted-foreground">{solved.nodes.length} 个部件 · {solved.activeControls.length} 个主动关节 · {solved.coupledControls.length} 个随动关节</span>
           </div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {!externalCommands && solved.activeControls.length > 0 && (
-              <Button
-                size="sm"
-                variant={autoDemo ? "default" : "outline"}
-                onClick={() => setAutoDemo((v) => !v)}
-              >
-                {autoDemo ? <Pause /> : <Play />}
-                {autoDemo ? "暂停联动演示" : "多轴联动演示"}
-              </Button>
-            )}
-            <Button size="sm" variant="outline" onClick={() => sceneCtxRef.current?.fitCamera()}>
-              <RotateCcw />
-              视角居中
-            </Button>
-            {!externalCommands && onApplyCommands && solved.activeControls.length > 0 && (
-              <Button size="sm" variant="secondary" onClick={() => onApplyCommands(localCommands)}>
-                <Save />
-                写入装配指令
-              </Button>
-            )}
+          <div className="flex flex-wrap items-center gap-2">
+            {canOperate && <Button size="sm" variant="outline" aria-pressed={autoDemo} onClick={() => setAutoDemo(v => !v)}>
+              {autoDemo ? <Pause /> : <Play />}{autoDemo ? "暂停联动演示" : "多轴联动演示"}
+            </Button>}
+            <Button size="sm" variant="ghost" onClick={() => sceneCtxRef.current?.fitCamera()}><RotateCcw />视角居中</Button>
           </div>
-        </div>
+        </header>
       )}
-
       {externalStatusLabel && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/30 bg-primary/10 px-2.5 py-1.5 text-xs text-primary">
-          <div>
-            <Sparkles className="mr-1.5 inline size-3.5" />
-            {externalStatusLabel}
-          </div>
-          {hideHeader && (
-            <Button size="sm" variant="ghost" className="h-6 px-2 text-[11px] text-primary" onClick={() => sceneCtxRef.current?.fitCamera()}>
-              <RotateCcw className="size-3" />
-              视角居中
-            </Button>
-          )}
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded border border-primary/25 bg-primary/5 px-2.5 py-1.5 text-xs">
+          <span><Sparkles className="mr-1.5 inline size-3.5 text-primary" />{externalStatusLabel}</span>
+          {hideHeader && <Button size="sm" variant="ghost" className="h-6 px-2 text-xs" onClick={() => sceneCtxRef.current?.fitCamera()}>
+            <RotateCcw className="size-3" />视角居中
+          </Button>}
         </div>
       )}
 
-      {/* Exploded View Control Strip */}
-      <div className="surface-inset flex flex-wrap items-center gap-x-4 gap-y-2 px-3 py-2 text-xs">
-        <label className="flex min-w-44 flex-1 items-center gap-2">
-          <span className="shrink-0 font-medium">三维爆炸展开</span>
-          <input
-            type="range"
-            aria-label="三维爆炸展开比例"
-            min={0}
-            max={100}
-            step={1}
-            value={explodePct}
-            className="h-4 flex-1 accent-primary"
-            onChange={(e) => setExplodePct(Number(e.currentTarget.value))}
-          />
-          <span className="mono w-10 text-right">{explodePct}%</span>
-        </label>
-        <div className="flex flex-wrap items-center gap-1">
-          <Button size="sm" className="h-7 px-2 text-xs" variant={explodePct === 0 ? "secondary" : "ghost"} onClick={() => setExplodePct(0)}>
-            收拢
-          </Button>
-          <Button size="sm" className="h-7 px-2 text-xs" variant={explodePct === 45 ? "secondary" : "ghost"} onClick={() => setExplodePct(45)}>
-            半爆 45%
-          </Button>
-          <Button size="sm" className="h-7 px-2 text-xs" variant={explodePct === 100 ? "secondary" : "ghost"} onClick={() => setExplodePct(100)}>
-            全爆 100%
-          </Button>
-        </div>
-        <label className="inline-flex cursor-pointer items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={showLeaders}
-            onChange={(e) => setShowLeaders(e.currentTarget.checked)}
-          />
-          <span>拆装引导线</span>
-        </label>
-        <label className="inline-flex cursor-pointer items-center gap-1.5">
-          <input
-            type="checkbox"
-            checked={showLabels}
-            onChange={(e) => setShowLabels(e.currentTarget.checked)}
-          />
-          <span>爆炸零件铭牌</span>
-        </label>
-        {selectedId && (
-          <label className="inline-flex cursor-pointer items-center gap-1.5 text-primary">
-            <input
-              type="checkbox"
-              checked={subtreeOnly}
-              onChange={(e) => setSubtreeOnly(e.currentTarget.checked)}
-            />
-            <span>仅炸开所选分支（{selectedSolved?.label ?? selectedId}）</span>
-          </label>
-        )}
-      </div>
-
-      <div className={`grid gap-3 ${compact ? "lg:grid-cols-[minmax(0,1.6fr)_minmax(15rem,1fr)]" : "lg:grid-cols-[minmax(0,1.8fr)_minmax(17rem,1fr)]"}`}>
-        {/* 3D Canvas Host */}
-        <div
-          ref={hostRef}
-          className={`relative w-full overflow-hidden rounded-md border bg-[#111a18] ${compact ? "h-80 sm:h-96" : "h-96 sm:h-[30rem]"}`}
-        />
-
-        {/* Real-time Joint Controls / Closed-Loop Readout & Part Info */}
-        <div className="surface-inset flex min-w-0 flex-col justify-between gap-3 p-3 text-xs">
-          <div className="space-y-2.5">
-            <div className="flex items-center justify-between border-b pb-2">
-              <span className="flex items-center gap-1.5 font-medium">
-                <Sliders className="size-3.5 text-primary" />
-                {externalCommands ? "闭环轨迹实时联动读数" : "实时关节手轮控制"}
-              </span>
-              {!externalCommands && solved.activeControls.length > 0 && (
-                <button
-                  type="button"
-                  className="text-[11px] text-primary hover:underline"
-                  onClick={() => {
-                    setAutoDemo(false);
-                    const zeros: Record<string, number> = {};
-                    for (const ctrl of solved.activeControls) {
-                      zeros[ctrl.path] = clamp(0, ctrl.joint.range[0], ctrl.joint.range[1]);
-                    }
-                    setLocalCommands(zeros);
-                  }}
-                >
-                  全部回零
-                </button>
-              )}
+      <div className={compact ? "space-y-2" : "grid min-w-0 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,29%)]"}>
+        <div className="min-w-0">
+          <div className="relative overflow-hidden bg-[#13171e]">
+            <div ref={hostRef} className={`relative w-full overflow-hidden ${compact ? "h-[clamp(210px,21vw,290px)]" : "h-[clamp(245px,60vw,360px)] lg:h-[clamp(360px,46vh,530px)]"}`} />
+            <span className="pointer-events-none absolute bottom-3 left-3 rounded bg-background/75 px-2 py-1 text-[11px] text-muted-foreground">拖动旋转 · 点选零件</span>
+          </div>
+          {compact && <div className="py-2">{observation}</div>}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t px-3 py-2 text-xs sm:px-4">
+            <label className="flex min-w-[180px] flex-1 items-center gap-2">
+              <span className="shrink-0 font-medium">分解比例</span>
+              <input
+                type="range"
+                aria-label="三维爆炸展开比例"
+                min={0}
+                max={100}
+                step={1}
+                value={explodePct}
+                className="focused-slider min-w-0 flex-1" style={{ "--fill": `${explodePct}%` } as CSSProperties}
+                onChange={(e) => setExplodePct(Number(e.currentTarget.value))}
+              />
+              <span className="mono w-10 text-right">{explodePct}%</span>
+            </label>
+            <div className="flex flex-wrap items-center gap-1">
+              <Button size="sm" className="h-8 px-2 text-xs" variant={explodePct === 0 ? "secondary" : "ghost"} onClick={() => setExplodePct(0)}>
+                收拢
+              </Button>
+              <Button size="sm" className="h-8 px-2 text-xs" variant={explodePct === 45 ? "secondary" : "ghost"} onClick={() => setExplodePct(45)}>
+                半展开 45%
+              </Button>
+              <Button size="sm" className="h-8 px-2 text-xs" variant={explodePct === 100 ? "secondary" : "ghost"} onClick={() => setExplodePct(100)}>
+                全展开 100%
+              </Button>
             </div>
-
+          </div>
+          {explodePct > 0 && <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 pb-3 text-xs text-muted-foreground">
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={showLeaders}
+                onChange={(e) => setShowLeaders(e.currentTarget.checked)}
+              />
+              <span>拆装引导线</span>
+            </label>
+            <label className="inline-flex cursor-pointer items-center gap-1.5">
+              <input
+                type="checkbox"
+                checked={showLabels}
+                onChange={(e) => setShowLabels(e.currentTarget.checked)}
+              />
+              <span>零件铭牌</span>
+            </label>
+            {selectedId && (
+              <label className="inline-flex cursor-pointer items-center gap-1.5 text-primary">
+                <input
+                  type="checkbox"
+                  checked={subtreeOnly}
+                  onChange={(e) => setSubtreeOnly(e.currentTarget.checked)}
+                />
+                <span>仅分解所选分支（{selectedSolved?.label ?? selectedId}）</span>
+              </label>
+            )}
+          </div>}
+        </div>
+        <details open={!compact} className={compact ? "border-t pt-2 text-xs" : "min-w-0 space-y-3 border-t bg-background/30 p-4 text-xs lg:border-l lg:border-t-0"}>
+          <summary className="cursor-pointer text-sm font-semibold">
+            <Sliders className="mr-2 inline size-4 text-primary" />
+            {externalCommands ? "关节联动读数" : "关节手轮"}
+            <span className="ml-2 text-xs font-normal text-muted-foreground">{compact ? "详情" : "调整预览"}</span>
+          </summary>
+          <div className="space-y-3">
+            {!compact && observation}
+            {canOperate && <button type="button" className="text-primary hover:underline" onClick={() => {
+              setAutoDemo(false);
+              setLocalCommands(Object.fromEntries(solved.activeControls.map(ctrl => [ctrl.path, clamp(0, ...ctrl.joint.range)])));
+            }}>全部回零</button>}
             {solved.activeControls.length === 0 ? (
-              <p className="text-muted-foreground">当前装配的部件全部为刚性固连（可通过下方编辑将任一部件改为移动副 slide 或转动副 hinge）。</p>
+              <p className="text-muted-foreground">当前部件均为固定连接。添加带移动或转动关节的部件后，即可在这里调节。</p>
             ) : externalCommands ? (
               <div className="space-y-2">
                 {solved.activeControls.map((ctrl) => {
@@ -675,7 +666,7 @@ export default function ArticulatedAssemblyViewport({
                 {solved.activeControls.map((ctrl) => {
                   const unit = ctrl.joint.type === "slide" ? "mm" : "°";
                   return (
-                    <label key={ctrl.path} className="block space-y-1 rounded border bg-background/60 p-2">
+                    <label key={ctrl.path} className="block border-b border-border/70">
                       <div className="flex items-center justify-between gap-2">
                         <span className="truncate font-medium" title={ctrl.path}>
                           {ctrl.label}
@@ -694,7 +685,8 @@ export default function ArticulatedAssemblyViewport({
                         max={ctrl.joint.range[1]}
                         step={ctrl.joint.type === "slide" ? 0.5 : 1}
                         value={ctrl.value}
-                        className="h-4 w-full accent-primary"
+                        className="focused-slider"
+                        style={{ "--fill": `${(ctrl.value - ctrl.joint.range[0]) / (ctrl.joint.range[1] - ctrl.joint.range[0] || 1) * 100}%` } as CSSProperties}
                         onChange={(e) => {
                           setAutoDemo(false);
                           const v = Number(e.currentTarget.value);
@@ -709,7 +701,7 @@ export default function ArticulatedAssemblyViewport({
 
             {solved.coupledControls.length > 0 && (
               <div className="space-y-1 border-t pt-2">
-                <p className="text-[11px] font-medium text-muted-foreground">联动传动副（自动随动）：</p>
+                <p className="text-[11px] font-medium text-muted-foreground">随动关节</p>
                 {solved.coupledControls.map((c) => (
                   <div key={c.path} className="flex items-center justify-between gap-2 text-[11px]">
                     <span className="truncate text-muted-foreground">
@@ -721,27 +713,17 @@ export default function ArticulatedAssemblyViewport({
               </div>
             )}
           </div>
-
-          <div className="space-y-2 border-t pt-2 text-[11px]">
-            <div>
-              <span className="text-muted-foreground">输出观察点（未爆炸 / 真实末端）：</span>
-              <p className="mono font-medium text-foreground">
-                X {formatNum(solved.observationPointMm[0])} · Y {formatNum(solved.observationPointMm[1])} · Z{" "}
-                {formatNum(solved.observationPointMm[2])} mm
-              </p>
-            </div>
-            {selectedSolved && (
-              <div className="rounded border bg-background/70 p-2">
-                <p className="font-medium text-foreground">
-                  选中零件：{selectedSolved.label}（{selectedSolved.id}）
-                </p>
-                <p className="text-muted-foreground">
-                  层级深度：L{selectedSolved.depth} · 当前爆炸偏移：[{selectedSolved.explodeDeltaMm.map(formatNum).join(", ")}] mm
-                </p>
-              </div>
-            )}
-          </div>
-        </div>
+          {canOperate && onApplyCommands && <div className="space-y-2">
+            <Button size="sm" variant="secondary" className="w-full" onClick={() => { setAutoDemo(false); onApplyCommands(localCommands); }}>
+              <Save />写入装配指令
+            </Button>
+            <p className="text-xs leading-5 text-muted-foreground">手轮和演示只改变预览。写入后再保存，才会保留这组指令。</p>
+          </div>}
+          {selectedSolved && <div className="space-y-1 rounded-md bg-primary/10 p-2.5 text-xs">
+            <p className="break-all font-medium text-primary">{selectedSolved.label} · {selectedSolved.id}</p>
+            <span className="block text-muted-foreground">层级 {selectedSolved.depth} · 分解位移 {selectedSolved.explodeDeltaMm.map(formatNum).join(" / ")} mm</span>
+          </div>}
+        </details>
       </div>
     </section>
   );

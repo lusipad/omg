@@ -4,6 +4,7 @@ import { factoryParameterIssues, factoryParametersSchema, getFactoryModel } from
 import { deviceCompositionSchema, factoryPartParametersSchema } from "./device-composition";
 import { getRegisteredModel } from "./model-registry";
 import { packageKey } from "./package-identity";
+import { machinedRecordSchema, measureMachinedPart } from "./machining-spec";
 import { defaultPrimitiveMechanics, primitivePartSchema, type PrimitivePartSpec } from "./primitive-parts";
 import { areUnitsCompatible, convertUnit, parseUnitSpec } from "./units";
 export { signalIdSchema } from "./mechanical-types";
@@ -164,6 +165,7 @@ const packageSchema = z.strictObject({
   factory: z.strictObject({ modelRef: modelRefSchema, parameters: factoryParametersSchema, partParameters: factoryPartParametersSchema.optional() }).optional(),
   calibration: calibrationSchema.optional(), mechanics: mechanicsSchema.optional(),
   primitive: primitivePartSchema.optional(),
+  machined: machinedRecordSchema.optional(),
   composition: deviceCompositionSchema.optional(),
   motorPhysics: motorPhysicsSchema.optional(),
   axisPorts: z.array(axisPortSchema).refine(ports => new Set(ports.map(p => p.id)).size === ports.length, "同一设备的调试轴标识不能重复。").optional(),
@@ -200,6 +202,20 @@ export function readTwinData<T>(schema: z.ZodType<T>, value: unknown, label: str
 export function parseDevicePackage(value: unknown): DevicePackage {
   const model = value && typeof value === "object" && "mechanics" in value && "model" in value && typeof value.model === "string" ? value.model.trim().slice(0, 160) : "";
   const pkg = readTwinData(packageSchema, value, model ? `设备包“${model}”` : "设备包");
+  if (pkg.machined) {
+    const { geometry, massKg, maxDepthMm, removedVolumeMm3 } = measureMachinedPart(pkg.machined);
+    const plate = pkg.primitive, mass = pkg.parameters?.massKg;
+    const depth = pkg.parameters?.maxDepthMm, removed = pkg.parameters?.removedVolumeMm3;
+    if (plate?.shape !== "plate" || plate.widthMm !== geometry.widthMm || plate.depthMm !== geometry.heightMm ||
+        plate.thicknessMm !== geometry.thicknessMm || pkg.composition?.kind !== "leaf" || pkg.mechanics?.kind !== "part" ||
+        pkg.mechanics.joint.type !== "fixed" || pkg.mechanics.input.positionMm.some((x, i) => x !== (i === 2 ? -geometry.thicknessMm / 2 : 0)) ||
+        pkg.mechanics.input.quatWxyz.some((v, i) => v !== (i === 0 ? 1 : 0)) ||
+        mass?.status !== "derived" || mass.unit !== "kg" || mass.value !== massKg ||
+        depth?.status !== "derived" || depth.unit !== "mm" || depth.value !== maxDepthMm ||
+        removed?.status !== "derived" || removed.unit !== "mm³" || removed.value !== removedVolumeMm3) {
+      throw new Error("加工件的板材尺寸、零件类型或净质量与切削结果不符。");
+    }
+  }
   if (pkg.contour && Object.values(pkg.contour.axes).some(id => !pkg.axisPorts?.some(port => port.id === id))) {
     throw new Error(`设备包“${pkg.model}”的三轴轮廓定义引用了未声明的轴端口。`);
   }

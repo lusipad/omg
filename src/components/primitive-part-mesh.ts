@@ -7,7 +7,9 @@ import {
   type PrimitivePartSpec,
 } from "@contracts/primitive-parts";
 import type { DevicePackage } from "@contracts/twin-device";
+import { machinedStockState } from "@contracts/machined-part";
 import { readStoredModel } from "@/lib/model-store";
+import { createMiloStockMesh } from "./milo-stock-geometry";
 
 const FINISH_CONFIG: Record<PrimitiveFinish, { color: number; metalness: number; roughness: number }> = {
   aluminum: { color: 0xb9c5cc, metalness: 0.45, roughness: 0.36 },
@@ -227,6 +229,18 @@ export function createPrimitivePartGroup(
   }
 
   const spec: PrimitivePartSpec = pkg.primitive;
+  if (pkg.machined && spec.shape === "plate") {
+    const frame = machinedStockState(pkg);
+    const stock = createMiloStockMesh(frame.geometry);
+    stock.update(frame);
+    stock.mesh.position.set(-spec.widthMm / 2, -spec.depthMm / 2, spec.thicknessMm / 2);
+    if (selected) {
+      stock.mesh.material.emissive.setHex(0xd55314);
+      stock.mesh.material.emissiveIntensity = 0.35;
+    }
+    root.add(stock.mesh);
+    return root;
+  }
   const finish: PrimitiveFinish = spec.finish ?? (
     spec.shape === "extrusion_profile" ? "anodized_black"
       : spec.shape === "servo_motor_body" ? "anodized_black"

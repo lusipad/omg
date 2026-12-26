@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState, type PointerEvent } from "react";
 import type { CncContourResult } from "@/lib/cnc-contour-runtime";
 import { commandColor, feedbackColor, fixedReading } from "@/lib/cnc-contour-display";
 
@@ -13,6 +13,8 @@ function SignalPlot({ result, index, axis, quantity, seek }: {
   const velocity = quantity === "velocity", quantityLabel = velocity ? "速度" : "位置", unit = velocity ? "mm/s" : "mm";
   const commanded = velocity ? "commandVelocityMmS" : "commandMm", actual = velocity ? "actualVelocityMmS" : "actualMm";
   const { samples, endS } = result, sample = samples[index];
+  const dragging = useRef(false);
+
   const plot = useMemo(() => {
     let min = Infinity, max = -Infinity;
     for (const s of samples) {
@@ -38,27 +40,53 @@ function SignalPlot({ result, index, axis, quantity, seek }: {
     }
     return { min, max, y, x, demand: path(commanded), feedback: path(actual) };
   }, [samples, axis, commanded, actual, endS]);
+
+  function scrub(event: PointerEvent<SVGSVGElement>) {
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width) seek(Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) * endS);
+  }
+
   const x = plot.x(sample.timeS), digits = Math.abs(plot.max - plot.min) >= 10 ? 1 : 2;
   return <figure aria-label={axes[axis] + " 轴" + quantityLabel + "指令与反馈曲线"} className="min-w-0">
     <figcaption className="mb-1 flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-xs tabular-nums">
       <span className="font-medium">{quantityLabel} <span className="font-normal text-muted-foreground">({unit})</span></span>
-      <span style={{ color: commandColor }}>指令 {fixedReading(sample[commanded][axis])}</span>
-      <span style={{ color: feedbackColor }}>反馈 {fixedReading(sample[actual][axis])}</span>
+      <span className="inline-flex items-center gap-1" style={{ color: commandColor }}>
+        <i aria-hidden="true" className="w-3 border-t-2 border-dashed" style={{ borderColor: commandColor }} />
+        指令 {fixedReading(sample[commanded][axis])}
+      </span>
+      <span className="inline-flex items-center gap-1" style={{ color: feedbackColor }}>
+        <i aria-hidden="true" className="w-3 border-t-2" style={{ borderColor: feedbackColor }} />
+        反馈 {fixedReading(sample[actual][axis])}
+      </span>
     </figcaption>
     <div className="grid grid-cols-[2.55rem_minmax(0,1fr)] text-[10px] text-muted-foreground tabular-nums">
       <div className="flex h-[92px] flex-col items-end justify-between pr-1">
         {[plot.max, (plot.max + plot.min) / 2, plot.min].map((n, i) => <span key={i}>{fixedReading(n, digits)}</span>)}
       </div>
-      <svg className="h-[92px] w-full cursor-crosshair rounded-sm bg-background/50" viewBox={"0 0 " + chartWidth + " " + chartHeight}
-        preserveAspectRatio="none" aria-hidden="true" onClick={e => {
-          const box = e.currentTarget.getBoundingClientRect();
-          if (box.width) seek(Math.max(0, Math.min(1, (e.clientX - box.left) / box.width)) * endS);
-        }}>
-        {[margin, chartHeight / 2, chartHeight - margin].map(v => <line key={v} x1="0" x2={chartWidth} y1={v} y2={v} stroke="#39453f" vectorEffect="non-scaling-stroke" />)}
+      <svg
+        className="h-[92px] w-full cursor-crosshair touch-none select-none rounded-sm bg-background/50"
+        viewBox={"0 0 " + chartWidth + " " + chartHeight}
+        preserveAspectRatio="none"
+        aria-hidden="true"
+        onPointerDown={e => {
+          dragging.current = true;
+          try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* noop */ }
+          scrub(e);
+        }}
+        onPointerMove={e => {
+          if (dragging.current) scrub(e);
+        }}
+        onPointerUp={e => {
+          dragging.current = false;
+          try { e.currentTarget.releasePointerCapture(e.pointerId); } catch { /* noop */ }
+        }}
+        onPointerCancel={() => { dragging.current = false; }}
+      >
+        {[margin, chartHeight / 2, chartHeight - margin].map(v => <line key={v} x1="0" x2={chartWidth} y1={v} y2={v} stroke="#394250" vectorEffect="non-scaling-stroke" />)}
         <path d={plot.feedback} fill="none" stroke={feedbackColor} strokeWidth="2" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         <path d={plot.demand} fill="none" stroke={commandColor} strokeDasharray="5 3" strokeWidth="1.35" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
-        <line x1={x} x2={x} y1="0" y2={chartHeight} stroke="#e9f4ec" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-        <circle cx={x} cy={plot.y(sample[actual][axis])} r="2.8" fill={feedbackColor} stroke="#37352d" vectorEffect="non-scaling-stroke" />
+        <line x1={x} x2={x} y1="0" y2={chartHeight} stroke="#f1f5fd" strokeWidth="1" vectorEffect="non-scaling-stroke" />
+        <circle cx={x} cy={plot.y(sample[actual][axis])} r="2.8" fill={feedbackColor} stroke="#362817" vectorEffect="non-scaling-stroke" />
         <circle cx={x} cy={plot.y(sample[commanded][axis])} r="3.8" fill="none" stroke={commandColor} vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="col-start-2 flex justify-between pt-0.5"><span>0 s</span><span>{(endS / 2).toFixed(2)} s</span><span>{endS.toFixed(2)} s</span></div>
@@ -72,7 +100,10 @@ export default function CncContourTraces({ result, index, seek }: {
   const [filter, setFilter] = useState("all");
   return <section aria-label="三轴位置和速度曲线" className="min-w-0 rounded-md border">
     <div className="flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2">
-      <h4 className="text-sm font-semibold">各轴位置与速度</h4>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h4 className="text-sm font-semibold">各轴位置与速度</h4>
+        <span className="text-[11px] text-muted-foreground">点击或拖拽曲线同步刷选刀位与程序行</span>
+      </div>
       <select className="h-8 rounded border bg-background px-2 text-xs" aria-label="观测轴曲线" value={filter} onChange={e => setFilter(e.target.value)}>
         <option value="all">全部三轴</option>{axes.map(a => <option key={a} value={a}>{a} 轴</option>)}
       </select>

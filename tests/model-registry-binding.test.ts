@@ -24,6 +24,8 @@ import cncDeviceLib from "../public/assemblies/cnc-factory/devices.library.json"
 import contourMotorSample from "../public/assemblies/cnc-factory/contour-motor.device.json";
 import motorKitLib from "../public/assemblies/motor-kit/components.library.json";
 import contourLibrary from "../public/modelica/contour-library.json";
+import cutFeedLibrary from "../public/modelica/cut-feed-library.json";
+import cutFeedManifest from "../public/modelica/runtime/cut-feed-axis.json";
 import factoryLibrary from "../public/modelica/factory-library.json";
 import servoLibrary from "../public/modelica/library.json";
 import linearLibrary from "../public/modelica/linear-library.json";
@@ -146,6 +148,18 @@ function deltaMotorPackagePending(): DevicePackage {
 }
 
 describe("统一模型注册表与通用设备绑定", () => {
+  it("切削轴按三个输入独立登记，原轮廓轴仅保留位置输入", () => {
+    const loaded = requireRegisteredModel({ id: cutFeedLibrary.assembly.id, version: cutFeedLibrary.version });
+    const contour = requireRegisteredModel({ id: contourLibrary.assembly.id, version: contourLibrary.version });
+    expect(loaded.id).toBe("GouyuanCutFeed.TrackingAxis");
+    expect(loaded.solver).toMatchObject({ artifact: "cut-feed-axis.wasm", wasmSha256: cutFeedManifest.wasmSha256 });
+    expect(loaded.parameters).toEqual(contour.parameters);
+    expect(loaded.ports.filter(p => p.causality === "input").map(p => [p.id, p.variables[0].unit]))
+      .toEqual([["referenceMm", "mm"], ["forceN", "N"], ["removedMassKg", "kg"]]);
+    expect(contour.ports.filter(p => p.causality === "input").map(p => p.id)).toEqual(["referenceMm"]);
+    expect(loaded.ports.filter(p => p.causality === "output")).toEqual(contour.ports.filter(p => p.causality === "output"));
+  });
+
   it("对齐全部 Modelica 清单与信号模型，拒绝未知模型版本降级", () => {
     expect(requireRegisteredModel({ id: servoLibrary.assembly.id, version: servoLibrary.version }).id).toBe("Gouyuan.ServoAxis");
     expect(requireRegisteredModel({ id: linearLibrary.assembly.id, version: linearLibrary.version }).id).toBe("GouyuanLinear.FeedAxis");

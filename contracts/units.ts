@@ -5,6 +5,7 @@
 export type Dimension =
   | "dimensionless"
   | "length"
+  | "volume"
   | "lead"
   | "angle"
   | "linear_velocity"
@@ -73,6 +74,10 @@ register("mm", "length", 1e-3, [], -3);
 register("cm", "length", 1e-2, [], -2);
 register("um", "length", 1e-6, ["μm", "µm"], -6);
 register("in", "length", 0.0254, ["inch", "inches"]);
+
+register("m3", "volume", 1, [], 0);
+register("cm3", "volume", 1e-6, [], -6);
+register("mm3", "volume", 1e-9, [], -9);
 
 // 丝杠导程（每转线位移，SI 基准取 m/rev）
 register("m/rev", "lead", 1, ["m/r"], 0);

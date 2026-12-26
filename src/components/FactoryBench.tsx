@@ -1,4 +1,4 @@
-import { lazy, Suspense, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Activity, Boxes, ChevronDown, CircleDot, Download, Factory, GitBranch, Play, Save, Workflow } from "lucide-react";
 import { nanoid } from "nanoid";
 import { FACTORY_LIMITS, inspectFactoryLayout, parseFactoryLayout, type FactoryLayout, type FactoryResource } from "@contracts/factory";
@@ -14,7 +14,7 @@ import { downloadFile, downloadJson } from "@/lib/download";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import FactoryEditor from "./FactoryEditor";
-import FactoryPlayback from "./FactoryPlayback";
+import FactoryPlayback, { type FactoryBaseline } from "./FactoryPlayback";
 
 const DeviceCompositionView = lazy(() => import("./DeviceCompositionView"));
 const MotorAxisBench = lazy(() => import("./MotorAxisBench"));
@@ -33,8 +33,8 @@ type Request = RunSpec & { action: "run" | "export"; workspace: TwinWorkspace; s
 type Completed = RunSpec & { result: FactoryRunResult };
 const errorText = (cause: unknown) => cause instanceof Error ? cause.message : "工厂操作失败，请重试。";
 const tabs = [
-  { id: "playback", name: "工厂回放", icon: Factory }, { id: "devices", name: "设备布局", icon: Boxes },
-  { id: "lines", name: "产线工序", icon: Workflow }, { id: "structure", name: "设备结构", icon: GitBranch },
+  { id: "devices", name: "设备布局", icon: Boxes }, { id: "lines", name: "产线工序", icon: Workflow },
+  { id: "playback", name: "工厂回放", icon: Factory }, { id: "structure", name: "设备结构", icon: GitBranch },
   { id: "motor", name: "电机与轴", icon: Activity }, { id: "contour", name: "三轴加工", icon: CircleDot },
 ] as const;
 
@@ -69,17 +69,18 @@ function fresh(workspace: TwinWorkspace, saved?: FactoryLayout, initialPackageKe
     ? { layout: saved, workspace, signature: seen, basis: inputs(workspace, saved), action: "run" } : null;
   const structure = initialStructureId && saved?.resources.some(resource => resource.id === initialStructureId);
   const motor = initialMotorResourceId && saved?.resources.some(resource => resource.id === initialMotorResourceId);
-  return { draft, seen, initialPackageKey, submitted: "", tab: (contour ? "contour" : motor ? "motor" : structure ? "structure" : pending ? "playback" : "devices") as Tab, selected: draft.resources[0]?.id ?? "",
+  const selected = (contour ? initialContourId : motor ? initialMotorResourceId : structure ? initialStructureId : undefined) ?? draft.resources[0]?.id ?? "";
+  return { draft, seen, initialPackageKey, submitted: "", tab: (contour ? "contour" : motor ? "motor" : structure ? "structure" : pending ? "playback" : "devices") as Tab, selected,
     request: pending, completed: null as Completed | null, error: "", notice: "" };
 }
 
 export default function FactoryBench({ workspace, layout, initialPackageKey, initialStructureId, initialMotorResourceId, initialMotorAxisId, initialMotorKey, initialContourId, contourNote, trial = false, onSave, onUpdateLibrary, onTrialReady, onMotorFocus, onContourFocus, onImport }: Props) {
   const [session, setSession] = useState(() => fresh(workspace, layout, initialPackageKey, initialStructureId, initialMotorResourceId, initialContourId));
-  const [structureRoot, setStructureRoot] = useState(initialStructureId);
   const [editingStructure, setEditingStructure] = useState(false);
   const [motorTarget, setMotorTarget] = useState<{ resourceId?: string; axisId?: string }>({ resourceId: initialMotorResourceId, axisId: initialMotorAxisId });
   const [motorBusy, setMotorBusy] = useState(false);
   const [contourRoot, setContourRoot] = useState(initialContourId);
+  const [baseline, setBaseline] = useState<{ factoryId: string; data: FactoryBaseline } | null>(null);
   const replacementSelect = useRef<HTMLSelectElement>(null), focusReplacement = useRef(false);
   const incoming = useMemo(() => layout ? JSON.stringify(layout) : "", [layout]);
   if (incoming !== session.seen || initialPackageKey !== session.initialPackageKey) {
@@ -87,6 +88,17 @@ export default function FactoryBench({ workspace, layout, initialPackageKey, ini
     else setSession(fresh(workspace, layout, initialPackageKey));
   }
   const { draft, tab } = session;
+  const selectResource = useCallback((selected: string) => {
+    setSession(s => s.selected === selected ? s : { ...s, selected });
+  }, []);
+  const focusMotor = useCallback((focus?: MotorAxisLocation) => {
+    if (focus) selectResource(focus.resourceId);
+    onMotorFocus?.(focus);
+  }, [onMotorFocus, selectResource]);
+  const focusContour = useCallback((id?: string) => {
+    if (id) selectResource(id);
+    onContourFocus?.(id);
+  }, [onContourFocus, selectResource]);
   const machining = tab === "motor" || tab === "contour";
   const contourResources = useMemo(() => {
     const installed = new Map(workspace.packages.map(p => [packageKey(p), p]));
@@ -155,8 +167,8 @@ export default function FactoryBench({ workspace, layout, initialPackageKey, ini
     setSession(s => ({ ...s, draft: next, request: null, completed: null, submitted: "", notice: "", error: "" }));
   }
   function chooseTab(next: Tab, id?: string) {
-    if (next === "structure") setStructureRoot(id);
-    if (next === "contour" && id) setContourRoot(id);
+    if (next === "contour" && contourResources.includes(id ?? session.selected)) setContourRoot(id ?? session.selected);
+    if (next === "motor" && !id && motorResources.includes(session.selected)) setMotorTarget({ resourceId: session.selected });
     if (next === "playback" && machining && !completed && checked.value && !checked.issues.length) {
       setSession(s => ({ ...s, tab: next, request: { action: "run", layout: checked.value!, signature: checked.signature, basis: checked.basis, workspace } }));
       return;
@@ -198,16 +210,18 @@ export default function FactoryBench({ workspace, layout, initialPackageKey, ini
     setSession(s => ({ ...s, request: { action, layout: value, signature, basis, workspace, ...(action === "run" && { save: onSave }) },
       completed: action === "run" ? null : s.completed, error: "", notice: "" }));
   }
+  const activeBaseline = baseline?.factoryId === draft.id ? baseline.data : null;
   const canRun = !!checked.value && !checked.issues.length;
   return <section aria-label="工厂搭建与仿真工作台" className="min-w-0 space-y-3">
     {!trial && tab === "playback" && <h2 className="display-title break-words text-xl font-semibold">{draft.name || "工厂"}</h2>}
-    <div className="grid min-w-0 gap-1.5 sm:flex sm:flex-wrap sm:items-center sm:justify-between sm:gap-2">
-      <div className="flex max-w-full flex-wrap items-center gap-1" role="group" aria-label="工厂工作区视图">
-        {tabs.filter(item => (item.id !== "motor" || motorResources.length || tab === "motor") && (item.id !== "contour" || contourResources.length || tab === "contour")).map(item => <Button key={item.id} type="button" size="sm" variant={tab === item.id ? "secondary" : "ghost"} aria-pressed={tab === item.id}
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+      <div className="grid w-full grid-cols-3 gap-1 rounded-xl border bg-card p-1 sm:flex sm:w-auto sm:flex-wrap" role="group" aria-label="工厂工作区视图">
+        {tabs.filter(item => (item.id !== "structure" || draft.resources.length || tab === "structure") && (item.id !== "motor" || motorResources.length || tab === "motor") && (item.id !== "contour" || contourResources.length || tab === "contour")).map(item => <Button key={item.id} type="button" size="sm" variant="ghost" aria-pressed={tab === item.id}
+          className={`gap-1.5 px-2 text-xs text-muted-foreground aria-pressed:bg-primary/15 aria-pressed:text-primary sm:text-[13px] ${item.id === "structure" ? "sm:ml-1 sm:border-l" : ""}`}
           disabled={editingStructure || (item.id === "playback" && !completed && !job && tab !== "playback" && !(machining && canRun))}
-          onClick={() => chooseTab(item.id)}><item.icon className="hidden sm:block" />{item.name}</Button>)}
+          onClick={() => chooseTab(item.id)}><item.icon className="hidden size-4 lg:block" />{item.name}</Button>)}
       </div>
-      {!machining && <div className="flex flex-wrap items-center gap-1.5">
+      {!machining && <div className="ml-auto flex flex-wrap items-center gap-1.5">
         <DropdownMenu>
           <DropdownMenuTrigger asChild><Button size="sm" variant="ghost" disabled={editingStructure}><Download className="hidden sm:block" />导出<ChevronDown className="size-3" /></Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end">
@@ -224,21 +238,22 @@ export default function FactoryBench({ workspace, layout, initialPackageKey, ini
     {session.error && <p role="alert" className="break-words text-sm text-destructive">{session.error}</p>}
     {session.notice && <p role="status" className="text-xs text-muted-foreground">{session.notice}</p>}
     {tab === "structure" && <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开设备结构…</p>}>
-      <DeviceCompositionView workspace={workspace} roots={structureRoots} lines={structureLines} initialRootId={structureRoot}
+      <DeviceCompositionView workspace={workspace} roots={structureRoots} lines={structureLines} initialRootId={session.selected || undefined}
         onEditingChange={setEditingStructure} onApplyRevision={applyStructure} onOpenMotorAxis={openMotor} />
     </Suspense>}
     {tab === "motor" && <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开电机组装与轴试跑…</p>}>
       <MotorAxisBench workspace={workspace} layout={draft} trial={trial} initialResourceId={motorTarget.resourceId} initialAxisId={motorTarget.axisId} initialMotorKey={initialMotorKey}
-        onChange={saveMachineChange} onBusyChange={setMotorBusy} onFocusChange={onMotorFocus} onImport={trial ? undefined : onImport}
+        onChange={saveMachineChange} onBusyChange={setMotorBusy} onFocusChange={focusMotor} onImport={trial ? undefined : onImport}
         contourResources={contourResources} onOpenContour={id => chooseTab("contour", id)} />
     </Suspense>}
     {tab === "contour" && <Suspense fallback={<p role="status" className="p-4 text-sm">正在打开三轴加工…</p>}>
       {contourNote && <p className="text-xs text-muted-foreground">{contourNote}</p>}
       <CncContourBench workspace={workspace} layout={draft} initialResourceId={contourRoot} trial={trial} defaultProgram={circularPocket}
-        template={contourTemplate} onChange={saveMachineChange} onBusyChange={setMotorBusy} onFocusChange={onContourFocus} onOpenMotor={openMotor} />
+        template={contourTemplate} onChange={saveMachineChange} onBusyChange={setMotorBusy} onFocusChange={focusContour} onOpenMotor={openMotor} />
     </Suspense>}
     {(tab === "devices" || tab === "lines") && <FactoryEditor draft={draft} workspace={workspace} selectedId={session.selected} tab={tab} onChange={edit} replacementRef={replacementSelect}
-      onOpenStructure={id => chooseTab("structure", id)}
+      baselineLabel={activeBaseline ? `${activeBaseline.label}（整批 ${activeBaseline.result.makespanS.toFixed(2)} s）` : undefined}
+      onOpenStructure={id => chooseTab("structure", id)} onOpenLines={() => chooseTab("lines")}
       onSelect={id => chooseTab("devices", id)} onImport={trial ? undefined : onImport} onAddResource={pkg => {
         if (draft.resources.length >= FACTORY_LIMITS.resources) return;
         const next = resourceFor(draft.resources, pkg, workspace); edit({ ...draft, resources: [...draft.resources, next] }); chooseTab("devices", next.id);
@@ -248,6 +263,10 @@ export default function FactoryBench({ workspace, layout, initialPackageKey, ini
       <ul className="mt-2 list-disc space-y-1 break-words pl-5 text-xs leading-5 text-amber-300">{checked.issues.map((msg, i) => <li key={i}>{msg}</li>)}</ul>
     </details>}
     {completed && <div hidden={tab !== "playback"}><FactoryPlayback layout={completed.layout} result={completed.result} active={tab === "playback"}
+      selectedId={session.selected} onSelect={selectResource}
+      baseline={activeBaseline}
+      onPinBaseline={data => setBaseline({ factoryId: draft.id, data })}
+      onClearBaseline={() => setBaseline(null)}
       motorResourceIds={motorResources} onOpenMotor={openMotor}
       contourResourceIds={contourResources} onOpenContour={id => chooseTab("contour", id)}
       onOpenStructure={id => chooseTab("structure", id)}

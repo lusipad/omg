@@ -3,6 +3,7 @@ import { buildComposableMiloMillTemplate } from "@contracts/articulated-kinemati
 import type { MaterialRow } from "@contracts/import-catalog";
 import { inspectLinearAssembly, upsertLinearAssembly, type LinearAssembly } from "@contracts/linear-assembly";
 import { inspectFactoryLayout, upsertFactoryLayout } from "@contracts/factory";
+import { factoryPackageKeys } from "@contracts/factory-structure";
 import { inspectMechanicalAssembly, upsertMechanicalAssembly } from "@contracts/mechanical-assembly";
 import { assembleMiloAxis, miloAxisIds } from "@contracts/milo-bom";
 import { planMiloProgram, type MiloMotionPlan } from "@contracts/milo-motion";
@@ -168,7 +169,7 @@ export function prepareStudioExampleJoin(kind: StudioBenchKind, project: TwinWor
       if (issues.length) throw new Error(issues.join("\n"));
       // Retain the trial's calibrated stock and built motors even before they are mounted.
       const motorLibrary = sample.packages.filter(p => p.motorPhysics).map(packageKey);
-      const merged = joinMaterials(project, sample, [...layout.resources.map(r => r.packageKey), ...motorLibrary]);
+      const merged = joinMaterials(project, sample, [...factoryPackageKeys(sample, layout), ...motorLibrary]);
       const previous = merged.factories?.find(f => f.id === layout.id);
       const replacement = previous && !same(previous, layout)
         ? `将以“${layout.name}”的 ${layout.lines.length} 条产线和 ${layout.resources.length} 台设备更新当前工程中的“${previous.name}”。` : undefined;

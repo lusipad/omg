@@ -8,7 +8,7 @@ import { miloAxes, miloAxisColors, miloNumber, tickStep, type MiloSpatialPath } 
 
 type Point = [number, number];
 type View = "iso" | "xy" | "xz" | "yz";
-const traces = { planned: "#758980", travelled: "#62dbab", tool: "#ff9874" };
+const traces = { planned: "#74b4ff", travelled: "#ff7537", tool: "#ffdb91" };
 
 function project([x, y, z]: readonly [number, number, number], view: View): Point {
   if (view === "xy") return [x, -y];
@@ -43,10 +43,10 @@ function Cylinder({ z, height, radius, color, cap }: { z: number; height: number
   </g>;
 }
 
-const frameMetal = { top: "#667770", front: "#43534c", end: "#34443d" };
-const slideMetal = { top: "#81968c", front: "#53675d", end: "#394e44" };
-const tableMetal = { top: "#a2b5ab", front: "#677c71", end: "#465b50" };
-const bracket = { top: "#4c7a68", front: "#325e4d", end: "#294c3e" };
+const frameMetal = { top: "#667790", front: "#434f63", end: "#343d4a" };
+const slideMetal = { top: "#8196aa", front: "#53677c", end: "#394557" };
+const tableMetal = { top: "#a2b5cc", front: "#677c91", end: "#465469" };
+const bracket = { top: "#ff9159", front: "#c35c31", end: "#813e25" };
 const tableWidth = 500;
 const tableDepth = MILO_MACHINE.maxMm[1] - MILO_MACHINE.minMm[1] + 20;
 const columnY = 245;
@@ -192,10 +192,10 @@ function Toolpath({path, sample}: Pick<SceneProps, "path" | "sample">) {
         <option value="iso">等轴测</option><option value="xy">XY 俯视</option><option value="xz">XZ 正视</option><option value="yz">YZ 侧视</option>
       </select>
     </figcaption>
-    <svg viewBox="0 0 500 242" role="img" aria-label="工件坐标系刀尖轨迹" className="block h-56 w-full bg-[#0d1612] sm:h-64">
+    <svg viewBox="0 0 500 242" role="img" aria-label="工件坐标系刀尖轨迹" className="block h-56 w-full bg-background sm:h-64">
       {view !== "iso" && <>
         <defs><pattern id={grid} patternUnits="userSpaceOnUse" x={zero[0]} y={zero[1]} width={spacing} height={spacing}>
-          <path d={`M${spacing},0H0V${spacing}`} stroke="#2c4035" strokeWidth="1" fill="none" />
+          <path d={`M${spacing},0H0V${spacing}`} stroke="#303a4a" strokeWidth="1" fill="none" />
         </pattern></defs>
         <rect width="500" height="242" fill={`url(#${grid})`} />
       </>}
@@ -219,7 +219,7 @@ function Toolpath({path, sample}: Pick<SceneProps, "path" | "sample">) {
 }
 
 function MiloPlanarScene({path, sample, frame}: SceneProps) {
-  return <div className="grid min-w-0 items-start gap-4 lg:grid-cols-2">
+  return <div className="grid min-w-0 items-start gap-4 xl:grid-cols-2">
     <MiloStockView frame={frame} sample={sample} />
     <div className="min-w-0 space-y-4">
       <Toolpath path={path} sample={sample} />
@@ -250,7 +250,7 @@ export default function MiloScene(props: SceneProps) {
   return <section aria-label="Milo 加工视图" className="min-w-0 space-y-3">
     <div className="surface min-w-0 overflow-hidden">
       <div className="flex flex-wrap items-center justify-between gap-2 p-3 sm:px-4">
-        <h3 className="text-base font-semibold">{mode === "3d" ? "三维加工视窗" : "二维加工分析"}</h3>
+        <h3 className="text-base font-semibold">{mode === "3d" ? "铣床与工件" : "二维加工分析"}</h3>
         <div role="group" aria-label="加工视图模式" className="flex gap-1">
           {failure && !ThreeView
             ? <Button asChild size="sm" variant="ghost"><a href={window.location.href} target="_blank" rel="noreferrer"><ExternalLink />在新页重试三维</a></Button>

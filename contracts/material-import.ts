@@ -10,13 +10,14 @@ const aliases = {
   massKg: ["移动质量(kg)", "质量(kg)", "单件质量(kg)", "mass(kg)", "movingmass(kg)", "masskg"],
   unit: ["单位", "计量单位", "unit", "uom"],
   manufacturer: ["制造商", "厂商", "厂家", "生产商", "制造厂家", "manufacturer", "maker", "mfr"],
+  revision: ["设备修订", "deviceRevision"],
   model: ["型号", "设备型号", "规格型号", "订货号", "料号", "模型资产id", "model", "modelnumber", "sku", "partnumber", "physicsmodelid"],
   source: ["来源", "资料来源", "来源定位", "来源链接", "资料链接", "官方资料", "source", "sourceurl", "sourcelink", "url"],
   notes: ["备注", "说明", "描述", "notes", "note", "description"],
 } satisfies Record<keyof Fields, string[]>;
 const normalizeHeader = (value: string) => value.normalize("NFKC").trim().toLowerCase().replace(/[\s_-]/g, "");
 const headerKeys = new Map(Object.entries(aliases).flatMap(([key, labels]) => labels.map(word => [word, key as keyof Fields] as const)));
-const limits = { name: 300, unit: 80, manufacturer: 240, model: 240, source: 2048, notes: 80_000 };
+const limits = { name: 300, unit: 80, manufacturer: 240, model: 240, revision: 160, source: 2048, notes: 80_000 };
 // 从本次原表重建历史身份：早期版本将质量和导程当成备注，后来先支持了导程。
 const previousRows = new WeakMap<MaterialRow, () => MaterialRow[]>();
 
@@ -25,6 +26,7 @@ function signature(fields: Fields): string {
   // 保留旧物料的签名，以便重导时找到已有绑定。
   if (fields.leadMmPerRev !== undefined || fields.massKg !== undefined) values.push(fields.leadMmPerRev);
   if (fields.massKg !== undefined) values.push(fields.massKg);
+  if (fields.revision !== undefined) values.push(fields.revision);
   return JSON.stringify(values);
 }
 
@@ -181,6 +183,8 @@ export function parseMarkdownMaterialTable(text: string, defaultSource?: string,
 function materialRows(header: TableRecord, records: TableRecord[], defaultSource: string | undefined, markdown: boolean): MaterialRow[] {
   const names = header.cells.map(value => value.trim());
   const keys = names.map(name => headerKeys.get(normalizeHeader(name)));
+  const brand = names.indexOf("品牌");
+  if (brand !== -1 && keys.includes("revision") && !keys.includes("manufacturer")) keys[brand] = "manufacturer";
   if (!keys.includes("name") || !keys.includes("quantity")) throw new Error(`第 ${header.line} 行表头必须包含名称和数量列。`);
   const seen = new Set<string>();
   names.forEach((name, index) => {
@@ -270,8 +274,12 @@ export function matchMaterials(rows: MaterialRow[], workspace: TwinWorkspace): M
     }
     if (chosen) return (chosen.kind === "physics" ? models : devices).has(chosen.key) ? { ...fields, binding: chosen } : fields;
     if (!row.model) return fields;
-    const candidates = workspace.packages.filter(pkg => pkg.model === row.model && (!row.manufacturer || pkg.manufacturer === row.manufacturer));
-    const physics = /^[0-9a-f]{64}$/.test(row.model) && models.has(row.model);
+    // 表格防公式前缀与原始单引号无法区分，不能误绑到带引号的另一款设备。
+    if (row.revision && [row.manufacturer, row.model, row.revision].some(value =>
+      value && /^'[\s\p{Cc}\p{Cf}]*[=+@-]/u.test(value.normalize("NFKC")))) return fields;
+    const candidates = workspace.packages.filter(pkg => pkg.model === row.model &&
+      (!row.manufacturer || pkg.manufacturer === row.manufacturer) && (!row.revision || pkg.revision === row.revision));
+    const physics = !row.revision && /^[0-9a-f]{64}$/.test(row.model) && models.has(row.model);
     if (physics && !candidates.length) return { ...fields, binding: { kind: "physics", key: row.model } };
     if (!physics && candidates.length === 1) return { ...fields, binding: { kind: "device", key: packageKey(candidates[0]) } };
     return fields;

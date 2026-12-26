@@ -92,19 +92,19 @@ function createTrace(path: MiloSpatialPath) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(data, 3));
   const planned = new THREE.Line(geometry, new THREE.LineDashedMaterial({
-    color: 0xa4bbd0, dashSize: 1.2, gapSize: 0.85, transparent: true, opacity: 0.50, depthTest: false, depthWrite: false,
+    color: 0x74b4ff, dashSize: 1.2, gapSize: 0.85, transparent: true, opacity: 0.85, depthTest: false, depthWrite: false,
   }));
   planned.computeLineDistances();
   const completedGeometry = new THREE.BufferGeometry().setAttribute("position", geometry.getAttribute("position"));
   completedGeometry.setDrawRange(0, 0);
-  const travelledMaterial = new THREE.LineBasicMaterial({ color: 0xffd18d, depthTest: false, depthWrite: false });
+  const travelledMaterial = new THREE.LineBasicMaterial({ color: 0xff7537, depthTest: false, depthWrite: false });
   const completed = new THREE.Line(completedGeometry, travelledMaterial);
   const endPositions = new THREE.BufferAttribute(new Float32Array(6), 3).setUsage(THREE.DynamicDrawUsage);
   const endGeometry = new THREE.BufferGeometry().setAttribute("position", endPositions);
   const end = new THREE.Line(endGeometry, travelledMaterial);
   end.frustumCulled = false;
   const marker = new THREE.Mesh(new THREE.SphereGeometry(1, 12, 8),
-    new THREE.MeshBasicMaterial({ color: 0xff875f, depthTest: false, depthWrite: false }));
+    new THREE.MeshBasicMaterial({ color: 0xffdb91, depthTest: false, depthWrite: false }));
   // 刀路作为可关闭的叠加层，未加工到的低层路径也能检查。
   planned.renderOrder = 1; completed.renderOrder = 2; end.renderOrder = 2; marker.renderOrder = 3;
   group.add(planned, completed, end, marker);
@@ -168,7 +168,7 @@ export function createMiloThreeView(host: HTMLDivElement, path: MiloSpatialPath,
     host.appendChild(canvas);
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(0x121c19);
+    scene.background = new THREE.Color(0x13171e);
     if (renderer.extensions.has("EXT_color_buffer_float")) {
       const room = new RoomEnvironment(), generator = new THREE.PMREMGenerator(renderer);
       try {
@@ -198,7 +198,7 @@ export function createMiloThreeView(host: HTMLDivElement, path: MiloSpatialPath,
     release.push(() => machine.workOrigin.remove(stock.mesh, trace.group));
     scene.add(machine.group);
 
-    const ambient = new THREE.HemisphereLight(0xf4fbff, 0x7a8b82, 1.32);
+    const ambient = new THREE.HemisphereLight(0xf4f7ff, 0x7284a2, 1.32);
     const key = new THREE.DirectionalLight(0xfff3dd, 2.2);
     key.castShadow = true;
     key.shadow.mapSize.set(1024, 1024);
@@ -208,7 +208,7 @@ export function createMiloThreeView(host: HTMLDivElement, path: MiloSpatialPath,
     release.push(() => key.shadow.dispose());
     const floor = new THREE.Mesh(new THREE.PlaneGeometry(1800, 1600), new THREE.ShadowMaterial({ color: 0x020604, opacity: 0.38, depthWrite: false }));
     floor.receiveShadow = true;
-    const grid = new THREE.GridHelper(1400, 28, 0x4c6357, 0x35483d);
+    const grid = new THREE.GridHelper(1400, 28, 0x5e7396, 0x445574);
     grid.rotation.x = Math.PI / 2;
     grid.material.transparent = true; grid.material.opacity = 0.37; grid.material.depthWrite = false;
     scene.add(floor, grid);

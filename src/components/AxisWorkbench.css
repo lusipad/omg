@@ -1,0 +1,269 @@
+.axis-station {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 16px;
+}
+.axis-station > *, .axis-station label, .axis-station select { min-width: 0; }
+.axis-station select { text-overflow: ellipsis; }
+.axis-station .field-label { font-size: 13px; }
+.axis-station .axis-controls { padding: clamp(16px, 1.75vw, 26px); }
+.axis-controls h2, .axis-readout h2, .axis-readout > header h3, .axis-system .axis-readout h3 { font-size: 18px; font-weight: 600; }
+.axis-controls summary { min-height: 34px; cursor: pointer; color: hsl(var(--foreground)); font-size: 13px; font-weight: 500; }
+.axis-controls summary:hover, .axis-controls summary::marker { color: hsl(var(--primary)); }
+.axis-readout { padding: clamp(14px, 1.55vw, 24px); }
+
+/* Status & trust banners */
+.axis-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background) / .65);
+  color: hsl(var(--muted-foreground));
+  max-width: 100%;
+}
+.axis-status-pill[data-tone="fresh"] {
+  border-color: rgb(52 211 153 / 0.35);
+  background: rgb(16 185 129 / 0.1);
+  color: rgb(110 231 183);
+}
+.axis-status-pill[data-tone="stale"] {
+  border-color: rgb(251 191 36 / 0.4);
+  background: rgb(245 158 11 / 0.12);
+  color: rgb(253 230 138);
+}
+.axis-status-pill[data-tone="running"] {
+  border-color: rgb(56 189 248 / 0.4);
+  background: rgb(14 165 233 / 0.12);
+  color: rgb(125 211 252);
+}
+.axis-status-pill[data-tone="error"] {
+  border-color: rgb(251 113 133 / 0.45);
+  background: rgb(244 63 94 / 0.12);
+  color: rgb(253 164 175);
+}
+
+.axis-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  border-radius: 10px;
+  padding: 10px 13px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.axis-banner[data-tone="stale"] {
+  border: 1px solid rgb(251 191 36 / 0.32);
+  background: rgb(245 158 11 / 0.08);
+  color: rgb(254 243 199);
+}
+.axis-banner[data-tone="error"] {
+  border: 1px solid rgb(251 113 133 / 0.4);
+  background: rgb(244 63 94 / 0.1);
+  color: rgb(254 205 211);
+}
+.axis-banner[data-tone="baseline"] {
+  border: 1px solid rgb(245 158 11 / 0.28);
+  background: linear-gradient(90deg, rgb(245 158 11 / 0.09), rgb(14 17 22 / 0.45));
+  color: hsl(var(--foreground));
+}
+
+/* Primary KPI readout cards */
+.axis-values {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--background) / .58);
+}
+.axis-values > div { min-width: 0; padding: 12px 16px; }
+.axis-values > div:nth-child(even) { border-left: 1px solid hsl(var(--border)); }
+.axis-values > div:nth-child(n+3) { border-top: 1px solid hsl(var(--border)); }
+.axis-values dt { font-size: 12px; color: hsl(var(--muted-foreground)); }
+.axis-values dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 0 6px;
+  margin-top: 4px;
+  font: 600 clamp(18px, 1.6vw, 25px)/1.25 "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.axis-values dd small { font-size: 12px; color: hsl(var(--muted-foreground)); font-weight: 500; }
+
+.axis-compare-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid hsl(var(--border));
+  border-radius: 10px;
+  background: hsl(var(--border));
+}
+.axis-compare-grid > div {
+  min-width: 0;
+  padding: 11px 14px;
+  background: hsl(var(--background) / .78);
+}
+.axis-compare-grid dt {
+  font-size: 11px;
+  color: hsl(var(--muted-foreground));
+  line-height: 1.35;
+}
+.axis-compare-grid dd {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: 4px;
+  font: 600 clamp(17px, 1.45vw, 23px)/1.2 "Segoe UI", sans-serif;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.axis-compare-grid dd small {
+  font-size: 11px;
+  font-weight: 500;
+  color: hsl(var(--muted-foreground));
+}
+.axis-compare-grid .axis-subnote {
+  margin-top: 3px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: hsl(var(--muted-foreground));
+  font-variant-numeric: tabular-nums;
+}
+
+.axis-delta-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.axis-delta-badge[data-sign="pos"] {
+  background: rgb(16 185 129 / 0.14);
+  color: rgb(110 231 183);
+}
+.axis-delta-badge[data-sign="neg"] {
+  background: rgb(245 158 11 / 0.15);
+  color: rgb(252 211 77);
+}
+.axis-delta-badge[data-sign="zero"] {
+  background: hsl(var(--muted) / 0.65);
+  color: hsl(var(--muted-foreground));
+}
+
+.axis-chart {
+  background-color: #0e1116;
+  border-radius: 10px;
+  border: 1px solid hsl(var(--border));
+  padding: 14px 12px 6px;
+}
+.axis-chart .recharts-wrapper { cursor: crosshair; }
+.axis-trace-interactive {
+  border-radius: 6px;
+  transition: box-shadow 0.15s ease;
+}
+.axis-trace-interactive:focus-visible {
+  outline: 2px solid hsl(var(--primary));
+  outline-offset: 2px;
+}
+
+.axis-scrub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  font-size: 13px;
+  border-radius: 10px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background) / .45);
+  padding: 8px 12px;
+}
+.axis-scrub input {
+  cursor: pointer;
+  min-width: 72px;
+  height: 28px;
+  flex: 1;
+  accent-color: hsl(var(--primary));
+}
+.axis-scrub output {
+  color: hsl(var(--primary));
+  font: 600 15px/1.2 Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.axis-evidence {
+  border-top: 1px solid hsl(var(--border));
+  padding-top: 12px;
+  font-size: 12px;
+  color: hsl(var(--muted-foreground));
+}
+.axis-evidence summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: hsl(var(--foreground));
+  padding-block: 2px;
+}
+.axis-evidence summary:hover,
+.axis-evidence summary::marker {
+  color: hsl(var(--primary));
+}
+
+.axis-figure {
+  background: #101318;
+  border-bottom: 1px solid hsl(var(--border));
+  border-radius: 12px 12px 0 0;
+  overflow: hidden;
+  height: clamp(120px, 10vw, 155px);
+}
+.axis-figure img { width: 100%; height: 100%; object-fit: cover; object-position: center 40%; }
+.axis-system :is(label, select, [role="group"]) { min-width: 0; }
+.axis-system :is(label, select, button) { max-width: 100%; }
+.axis-system select { text-overflow: ellipsis; }
+.axis-system [role="tab"][aria-selected="true"] { background: hsl(var(--primary) / .13); color: hsl(var(--primary)); }
+
+@media (min-width: 1024px) {
+  .axis-station { grid-template-columns: minmax(310px, 28%) minmax(0, 1fr); }
+  .axis-station > details { grid-column: 1 / -1; }
+}
+@media (min-width: 700px) {
+  .axis-values { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .axis-values > div + div { border-left: 1px solid hsl(var(--border)); }
+  .axis-values > div:nth-child(n+3) { border-top: 0; }
+  .axis-compare-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .axis-compare-grid[data-cols="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+}
+@media (max-width: 1023px) {
+  .axis-figure { display: none; }
+}
+@media (max-width: 540px) {
+  .axis-controls > * + * { margin-top: 12px; }
+  .axis-controls .field-label { font-size: 12px; }
+  .axis-controls summary { min-height: 26px; }
+  .axis-system [role="tablist"] { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .axis-system [role="tab"] { padding-inline: 6px; min-height: 38px; white-space: normal; height: auto; }
+  .axis-system [role="tab"] svg { display: none; }
+  .axis-system [role="group"] button { font-size: 11px; padding-inline: 5px; }
+  .axis-system [role="group"] button, .axis-system [role="tab"] { line-height: 1.5; white-space: normal; }
+  .axis-values > div, .axis-compare-grid > div { padding: 10px 12px; }
+  .axis-values dd, .axis-compare-grid dd { font-size: 16px; }
+  .axis-chart { padding: 10px 6px 4px; }
+  .axis-scrub { padding: 8px 10px; }
+  .axis-scrub input { flex-basis: 100%; order: 1; }
+  .axis-scrub output { margin-left: auto; }
+}

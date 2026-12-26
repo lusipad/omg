@@ -2,14 +2,28 @@ import { miloPointOnSegment, miloSegmentFractionAtTime, type MiloMotionPlan, typ
 import { arcCardinals, fullTurn } from "./milo-arc";
 
 export const MILO_TOOL_DIAMETER_MM = 6;
-const cellSizeMm = 0.5, widthMm = 75, heightMm = 60, thicknessMm = 10;
-const columns = widthMm / cellSizeMm, rows = heightMm / cellSizeMm;
-export const MILO_STOCK = { widthMm, heightMm, thicknessMm, cellSizeMm, columns, rows } as const;
-const radius = MILO_TOOL_DIAMETER_MM / 2;
+export interface StockGeometry {
+  widthMm: number; heightMm: number; thicknessMm: number; toolDiameterMm: number;
+  cellSizeMm: number; columns: number; rows: number;
+}
+
+export function stockGeometry(widthMm: number = 75, heightMm: number = 60, thicknessMm: number = 10,
+  toolDiameterMm: number = MILO_TOOL_DIAMETER_MM): StockGeometry {
+  const cellSizeMm = 0.5;
+  if ([widthMm, heightMm].some(n => !Number.isFinite(n) || n <= 0 || n > 150 || !Number.isInteger(n / cellSizeMm))) {
+    throw new Error("毛坯宽高须为 0.5 mm 的正整数倍，且均不能超过 150 mm。");
+  }
+  if (!Number.isFinite(thicknessMm) || thicknessMm < 1 || thicknessMm > 50) throw new Error("毛坯厚度须在 1–50 mm 之间。");
+  if (!Number.isFinite(toolDiameterMm) || toolDiameterMm < 1 || toolDiameterMm > 20) throw new Error("刀径须在 1–20 mm 之间。");
+  return { widthMm, heightMm, thicknessMm, toolDiameterMm, cellSizeMm, columns: widthMm / cellSizeMm, rows: heightMm / cellSizeMm };
+}
+
+export const MILO_STOCK = Object.freeze(stockGeometry());
 const edgeToleranceMm = 1e-10;
 
 export interface MiloStockState {
   timeS: number;
+  geometry?: StockGeometry;
   /** 行主序，格心工件坐标为 ((列+0.5)Δ, (行+0.5)Δ)。此顶面 Z 缓冲在下一次 seek 时复用。 */
   heights: Float32Array;
   columns: number; rows: number; cellSizeMm: number;
@@ -24,7 +38,7 @@ interface Sweep {
 
 type CutSegment = Pick<MiloSegment, "startMm" | "endMm" | "arc">;
 
-function lineSweep(s: CutSegment, end: MiloVec3, until: number): Sweep {
+function lineSweep(s: CutSegment, end: MiloVec3, until: number, radius: number): Sweep {
   const [x0, y0, z0] = s.startMm, [x1, y1, z1] = s.endMm;
   const dx = x1 - x0, dy = y1 - y0, length = Math.hypot(dx, dy);
   const nx = length ? dx / length : 0, ny = length ? dy / length : 0;
@@ -44,7 +58,7 @@ function lineSweep(s: CutSegment, end: MiloVec3, until: number): Sweep {
   };
 }
 
-function arcSweep(s: CutSegment, end: MiloVec3, until: number): Sweep {
+function arcSweep(s: CutSegment, end: MiloVec3, until: number, radius: number): Sweep {
   const arc = s.arc!;
   const { radiusMm: r, startAngleRad: start, sweepRad } = arc;
   const sign = Math.sign(sweepRad), angle = Math.abs(sweepRad), span = angle * until;
@@ -84,16 +98,30 @@ function arcSweep(s: CutSegment, end: MiloVec3, until: number): Sweep {
   };
 }
 
-function cut(heights: Float32Array, s: CutSegment, until: number, end: MiloVec3) {
-  if (until <= 0) return;
+function blankStock(geometry: StockGeometry) {
+  const { widthMm, heightMm, thicknessMm, toolDiameterMm } = geometry;
+  const grid = stockGeometry(widthMm, heightMm, thicknessMm, toolDiameterMm);
+  if (geometry.columns !== grid.columns || geometry.rows !== grid.rows || geometry.cellSizeMm !== grid.cellSizeMm) {
+    throw new Error("毛坯尺寸与去料网格不一致。");
+  }
+  return { geometry: grid, heights: new Float32Array(grid.columns * grid.rows), removedVolumeMm3: 0, maxDepthMm: 0 };
+}
+
+type StockSurface = ReturnType<typeof blankStock>;
+
+function cut(stock: StockSurface, s: CutSegment, until: number, end: MiloVec3): number {
+  if (until <= 0) return 0;
+  const { heights, geometry: { columns, rows, cellSizeMm, thicknessMm, toolDiameterMm } } = stock;
   const z0 = s.startMm[2], dz = s.endMm[2] - z0;
   const lowest = Math.fround(Math.max(-thicknessMm, Math.min(z0, end[2])));
-  if (lowest >= 0) return;
-  const sweep = s.arc ? arcSweep(s, end, until) : lineSweep(s, end, until);
+  if (lowest >= 0) return 0;
+  const radius = toolDiameterMm / 2;
+  const sweep = s.arc ? arcSweep(s, end, until, radius) : lineSweep(s, end, until, radius);
   const firstCell = (coordinate: number) => Math.max(0, Math.ceil((coordinate - radius - edgeToleranceMm) / cellSizeMm - 0.5));
   const lastCell = (coordinate: number, count: number) => Math.min(count - 1, Math.floor((coordinate + radius + edgeToleranceMm) / cellSizeMm - 0.5));
   const left = firstCell(sweep.minX), right = lastCell(sweep.maxX, columns);
   const bottom = firstCell(sweep.minY), top = lastCell(sweep.maxY, rows);
+  let removedHeight = 0;
   for (let row = bottom; row <= top; row++) {
     const y = (row + 0.5) * cellSizeMm;
     for (let col = left; col <= right; col++) {
@@ -101,17 +129,33 @@ function cut(heights: Float32Array, s: CutSegment, until: number, end: MiloVec3)
       if (heights[i] <= lowest) continue;
       const u = sweep.contact((col + 0.5) * cellSizeMm, y);
       if (u === undefined) continue;
-      const z = Math.max(-thicknessMm, z0 + dz * u);
-      if (z < heights[i]) heights[i] = z;
+      const z = Math.fround(Math.max(-thicknessMm, z0 + dz * u));
+      if (z >= heights[i]) continue;
+      removedHeight += heights[i] - z;
+      heights[i] = z;
+      stock.maxDepthMm = Math.max(stock.maxDepthMm, -z);
     }
   }
+  const removed = removedHeight * cellSizeMm ** 2;
+  stock.removedVolumeMm3 += removed;
+  return removed;
+}
+
+/** 按反馈段原地更新格高，仅返回本段新去除的体积（mm³）。 */
+export function createFeedbackCutter(geometry: StockGeometry) {
+  const stock = blankStock(geometry);
+  return {
+    heights: stock.heights,
+    sweep: (startMm: MiloVec3, endMm: MiloVec3) => cut(stock, { startMm, endMm }, 1, endMm),
+  };
 }
 
 /** 已完成段存入底图，当前段从底图绘制，任意正反向 seek 使用同一几何定义。 */
-function stockPlayback(count: number, durationS: number, endTime: (index: number) => number,
-  sweep: (heights: Float32Array, index: number, timeS?: number) => void) {
-  const committed = new Float32Array(rows * columns), heights = new Float32Array(committed.length);
-  const stride = Math.max(1, Math.ceil(count / 16)), checkpoints = new Map<number, Float32Array>();
+function stockPlayback(geometry: StockGeometry, count: number, durationS: number, endTime: (index: number) => number,
+  sweep: (stock: StockSurface, index: number, timeS?: number) => void) {
+  const committed = blankStock(geometry), heights = new Float32Array(committed.heights.length);
+  const { columns, rows, cellSizeMm } = committed.geometry;
+  const stride = Math.max(1, Math.ceil(count / 16)), checkpoints = new Map<number, StockSurface>();
   let prefix = 0, revision = 0, lastFrame: MiloStockState | undefined;
 
   function seek(timeS: number): MiloStockState {
@@ -127,36 +171,37 @@ function stockPlayback(count: number, durationS: number, endTime: (index: number
     const completed = lo, boundary = Math.floor(completed / stride) * stride;
     if (prefix > completed || (boundary > prefix && checkpoints.has(boundary))) {
       const saved = checkpoints.get(boundary);
-      if (saved) committed.set(saved); else committed.fill(0);
+      if (saved) committed.heights.set(saved.heights); else committed.heights.fill(0);
+      committed.removedVolumeMm3 = saved?.removedVolumeMm3 ?? 0;
+      committed.maxDepthMm = saved?.maxDepthMm ?? 0;
       prefix = saved ? boundary : 0;
     }
     while (prefix < completed) {
       sweep(committed, prefix++);
-      if (prefix % stride === 0 && !checkpoints.has(prefix)) checkpoints.set(prefix, committed.slice());
+      if (prefix % stride === 0 && !checkpoints.has(prefix)) checkpoints.set(prefix, { ...committed, heights: committed.heights.slice() });
     }
-    heights.set(committed);
-    if (completed < count) sweep(heights, completed, t);
-    let removedHeight = 0, maxDepthMm = 0;
-    for (const z of heights) { removedHeight -= z; maxDepthMm = Math.max(maxDepthMm, -z); }
-    lastFrame = { timeS: t, heights, columns, rows, cellSizeMm, removedVolumeMm3: removedHeight * cellSizeMm ** 2, maxDepthMm, revision: ++revision };
-    return lastFrame;
+    heights.set(committed.heights);
+    const frame = { ...committed, timeS: t, heights, columns, rows, cellSizeMm, revision: ++revision };
+    if (completed < count) sweep(frame, completed, t);
+    lastFrame = frame;
+    return frame;
   }
   return { seek };
 }
 
 export function createMiloStockPlayback(plan: MiloMotionPlan) {
-  return stockPlayback(plan.segments.length, plan.durationS, i => plan.segments[i].endS, (heights, i, t) => {
+  return stockPlayback(MILO_STOCK, plan.segments.length, plan.durationS, i => plan.segments[i].endS, (stock, i, t) => {
     const segment = plan.segments[i];
     if (segment.mode === "G0") return;
     const fraction = t === undefined ? 1 : miloSegmentFractionAtTime(segment, t);
-    cut(heights, segment, fraction, miloPointOnSegment(segment, fraction));
+    cut(stock, segment, fraction, miloPointOnSegment(segment, fraction));
   });
 }
 
 /** 反馈轨迹直接给出刀尖工件坐标。任一段接触毛坯即扫掠，包括快移和末端保持。 */
-export function createFeedbackStockPlayback(samples: readonly { timeS: number; actualMm: MiloVec3 }[]) {
+export function createFeedbackStockPlayback(samples: readonly { timeS: number; actualMm: MiloVec3 }[], geometry: StockGeometry = MILO_STOCK) {
   const count = Math.max(0, samples.length - 1);
-  return stockPlayback(count, samples.at(-1)?.timeS ?? 0, i => samples[i + 1].timeS, (heights, i, t) => {
+  return stockPlayback(geometry, count, samples.at(-1)?.timeS ?? 0, i => samples[i + 1].timeS, (stock, i, t) => {
     const a = samples[i], b = samples[i + 1];
     const fraction = t === undefined ? 1 : Math.max(0, Math.min(1, (t - a.timeS) / (b.timeS - a.timeS)));
     const end: MiloVec3 = fraction === 1 ? b.actualMm : [
@@ -164,6 +209,6 @@ export function createFeedbackStockPlayback(samples: readonly { timeS: number; a
       a.actualMm[1] + (b.actualMm[1] - a.actualMm[1]) * fraction,
       a.actualMm[2] + (b.actualMm[2] - a.actualMm[2]) * fraction,
     ];
-    cut(heights, { startMm: a.actualMm, endMm: b.actualMm }, fraction, end);
+    cut(stock, { startMm: a.actualMm, endMm: b.actualMm }, fraction, end);
   });
 }

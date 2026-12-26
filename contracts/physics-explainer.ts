@@ -2,6 +2,7 @@ import { Vector3 } from "three";
 import { solveArticulatedAssembly } from "./articulated-kinematics";
 import { deriveAssemblyEnergyTopology } from "./energy-ports";
 import type { MechanicalAssembly } from "./mechanical-assembly";
+import { machinedInertia } from "./machined-inertia";
 import {
   deriveEmergentMotorPhysics,
   evaluateFromZeroMotorLabSteps,
@@ -50,6 +51,7 @@ export interface AssemblyPhysicsModel {
   readonly actuatorCount: number;
   readonly thrusterCount: number;
   readonly totalMassKg: number;
+  readonly machinedMassKg?: number;
   readonly weightN: number;
   readonly comMm: readonly [number, number, number];
   readonly kinematicsEquation: string;
@@ -258,6 +260,7 @@ export function deriveAssemblyPhysicsModel(
   let comX = 0;
   let comY = 0;
   let comZ = 0;
+  let machinedMassKg = 0;
   let jointDof = 0;
   let coupledCount = 0;
   let rotaryVelocityCount = 0;
@@ -280,11 +283,14 @@ export function deriveAssemblyPhysicsModel(
   for (const sNode of solved.nodes) {
     const raw = rawById.get(sNode.id);
     const pkg = sNode.pkg ?? pkgByKey.get(sNode.packageKey);
-    const massKg = resolveFrameMass(pkg);
+    const cut = pkg?.machined && machinedInertia(pkg.machined);
+    if (cut) machinedMassKg += cut.massKg;
+    const massKg = cut?.massKg ?? resolveFrameMass(pkg);
+    const pos = cut ? new Vector3(...cut.centerMm).applyMatrix4(sNode.assembledMatrix).toArray() : sNode.assembledPosMm;
     totalMassKg += massKg;
-    comX += massKg * sNode.assembledPosMm[0];
-    comY += massKg * sNode.assembledPosMm[1];
-    comZ += massKg * sNode.assembledPosMm[2];
+    comX += massKg * pos[0];
+    comY += massKg * pos[1];
+    comZ += massKg * pos[2];
 
     if (sNode.joint.type !== "fixed") {
       jointDof++;
@@ -341,8 +347,8 @@ export function deriveAssemblyPhysicsModel(
     }
   }
 
-  const safeMass = Math.max(totalMassKg, 0.001);
-  const comMm: [number, number, number] = [
+  const safeMass = machinedMassKg ? totalMassKg : Math.max(totalMassKg, 0.001);
+  const comMm: [number, number, number] = machinedMassKg ? [comX / safeMass, comY / safeMass, comZ / safeMass] : [
     Number((comX / safeMass).toFixed(2)),
     Number((comY / safeMass).toFixed(2)),
     Number((comZ / safeMass).toFixed(2)),
@@ -450,7 +456,9 @@ export function deriveAssemblyPhysicsModel(
               ? `总质心 X (${comMm[0]} mm) 偏离推力作用线 ${Math.abs(deltaXComMm).toFixed(1)} mm > 12 mm，重力臂会在离地瞬间引起严重俯仰翻滚。`
               : isPumpDomain
                 ? "电泵电机驱动离心叶轮增压供流，按转速比例输出喷管推力；TVC 伺服舵机偏转角 δ 控制俯仰力矩矢量。"
-                : "高速无刷电机旋转带动桨叶，在 MuJoCo 中按实测角速度 ω² 计算升力与反扭扭矩，共轴反转时净反扭归零。";
+                : isRotorDomain || counterCoupledCount > 0
+                  ? "高速无刷电机旋转带动桨叶，在 MuJoCo 中按实测角速度 ω² 计算升力与反扭扭矩，共轴反转时净反扭归零。"
+                  : "主推进器沿局部 +Z 轴产生推力克服整箭重力，TVC 摆动改变推力矢量方向以控制俯仰姿态。";
 
     sections.push({
       id: "thrust",
@@ -636,7 +644,7 @@ export function deriveAssemblyPhysicsModel(
       status: "info",
       equation: "T_i = T_parent · T_mount · T_input⁻¹ ,   r_COM = Σ(m_i r_i) / Σm_i",
       metrics: [
-        { label: "刚体总质量 M", value: `${totalMassKg.toFixed(2)} kg` },
+        { label: "刚体总质量 M", value: `${totalMassKg.toFixed(machinedMassKg ? 6 : 2)} kg` },
         { label: "静置重力载荷 W", value: `${weightN.toFixed(2)} N` },
       ],
       explanation: "当前装配由刚性连接零件组成。在左/右栏为零件添加铰链（hinge/slide）、推力器或自由底盘后，即可观察实时动力学演进。",
@@ -672,7 +680,7 @@ export function deriveAssemblyPhysicsModel(
           Number(sNode.assembledPosMm[1].toFixed(1)),
           Number(sNode.assembledPosMm[2].toFixed(1)),
         ],
-        massKg: Number(massKg.toFixed(3)),
+        massKg: pkg?.machined ? massKg : Number(massKg.toFixed(3)),
         massSharePct: Number(((massKg / safeMass) * 100).toFixed(1)),
         jointText,
         ...(raw?.coupledTo
@@ -712,7 +720,8 @@ export function deriveAssemblyPhysicsModel(
     netDof,
     actuatorCount,
     thrusterCount,
-    totalMassKg: Number(totalMassKg.toFixed(3)),
+    totalMassKg: machinedMassKg ? totalMassKg : Number(totalMassKg.toFixed(3)),
+    ...(machinedMassKg && { machinedMassKg }),
     weightN: Number(weightN.toFixed(2)),
     comMm,
     kinematicsEquation: "T_i(q) = T_parent(q) · T_mount · exp(ξ_i · q_i) · T_input⁻¹",

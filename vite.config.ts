@@ -23,6 +23,7 @@ export default defineConfig(({ mode }) => ({
   server: {
     port: 3000,
   },
+  optimizeDeps: { include: ["three/examples/jsm/exporters/STLExporter.js"] },
   resolve: {
     alias: {
       "@": path.resolve(__dirname, "./src"),

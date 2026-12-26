@@ -1,5 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowDown, ArrowUp, Box, Cpu, Download, ExternalLink, Layers, PackagePlus, Pause, Play, Plus, Save, Sparkles, Trash2 } from "lucide-react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { AlertTriangle, ArrowDown, ArrowUp, Box, Download, ExternalLink, Layers, PackagePlus, Pause, Play, Plus, Save, Trash2 } from "lucide-react";
 import { nanoid } from "nanoid";
 import {
   buildComposableFeedModuleTemplate,
@@ -217,6 +217,9 @@ export default function MechanicalAssemblyBench({
     else setState(fresh(assembly, seed, packages));
   }
 
+  const inspector = useRef<HTMLElement>(null);
+  const result = useRef<HTMLDivElement>(null);
+  const treeOptionRefs = useRef<Map<string, HTMLButtonElement>>(new Map());
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [selectedNodeId, setSelectedNodeId] = useState("");
   const [showAllNodes, setShowAllNodes] = useState(false);
@@ -228,14 +231,16 @@ export default function MechanicalAssemblyBench({
   const traceAbort = useRef<AbortController | null>(null);
 
   const d = state.draft;
+  const empty = d.nodes.length === 1 && !d.nodes[0].packageKey;
   const checked = useMemo(() => {
     try { const a = definition(d); return { a, issues: inspectMechanicalAssembly(workspace, a) }; }
     catch (e) { return { a: null, issues: [message(e)] }; }
   }, [d, workspace]);
 
+  const pendingEdits = signature(checked.a ?? undefined) !== incoming;
   useEffect(() => {
-    onTrialReady?.(Boolean(checked.a && checked.issues.length === 0));
-  }, [onTrialReady, checked.a, checked.issues.length]);
+    onTrialReady?.(Boolean(!pendingEdits && checked.a && checked.issues.length === 0));
+  }, [onTrialReady, checked.a, checked.issues.length, pendingEdits]);
 
   useEffect(() => () => { traceAbort.current?.abort(); }, []);
 
@@ -263,11 +268,14 @@ export default function MechanicalAssemblyBench({
   }, [known, d]);
   const basis = useMemo(() => state.run ? dependencies(workspace, state.run.assembly, packages) : "", [workspace, packages, state.run]);
   const run = state.run && checked.a && !checked.issues.length && state.run.signature === signature(checked.a) && state.run.basis === basis ? state.run : null;
+  useEffect(() => {
+    if (run) result.current?.scrollIntoView({ block: "start" });
+  }, [run]);
   const materials = workspace.catalog?.materials ?? [];
   const endNode = nodeOf(d, d.output.node), endPorts = mounts(endNode && packages.get(endNode.packageKey));
 
   const previewAssembly = useMemo<MechanicalAssembly | null>(() => {
-    if (checked.a) return checked.a;
+    if (checked.a && d.nodes.every(n => n.packageKey)) return checked.a;
     const validNodes = d.nodes.filter((n) => Boolean(n.packageKey));
     if (!validNodes.length) return null;
     try {
@@ -321,9 +329,34 @@ export default function MechanicalAssemblyBench({
   function add() {
     let i = 1; while (d.nodes.some(n => n.id === "node" + i)) i++;
     const parent = endNode ?? d.nodes.at(-1), key = nodeKey();
-    edit({ ...d, nodes: [...d.nodes, { key, id: "node" + i, packageKey: "", parent: parent ? {
-      node: parent.key, mount: chooseMount(packages.get(parent.packageKey), endNode ? d.output.mount : ""),
-    } : null }], output: { node: key, mount: "" } });
+    const mountId = parent ? chooseMount(packages.get(parent.packageKey), endNode ? d.output.mount : "") : "";
+    setSelectedNodeId("node" + i);
+    setState(old => ({
+      ...old,
+      draft: {
+        ...d,
+        nodes: [...d.nodes, { key, id: "node" + i, packageKey: "", parent: parent ? { node: parent.key, mount: mountId } : null }],
+        output: { node: key, mount: "" },
+      },
+      error: "",
+      notice: parent ? `已在「${parent.label || parent.id}」${mountId ? `的安装点「${mountId}」` : ""}新增实例 node${i}，请选择设备包。` : `已新增实例 node${i}。`,
+    }));
+  }
+  function addAtMount(parent: EditNode, mountId: string) {
+    if (d.nodes.length >= MECHANICAL_LIMITS.nodes) return;
+    let i = 1; while (d.nodes.some(n => n.id === "node" + i)) i++;
+    const key = nodeKey();
+    setSelectedNodeId("node" + i);
+    setState(old => ({
+      ...old,
+      draft: {
+        ...d,
+        nodes: [...d.nodes, { key, id: "node" + i, packageKey: "", parent: { node: parent.key, mount: mountId } }],
+        output: { node: key, mount: "" },
+      },
+      error: "",
+      notice: `已在「${parent.label || parent.id}」安装面「${mountId}」追加新子件 node${i}，请为其指定设备包。`,
+    }));
   }
   function remove(n: EditNode) {
     const nodes = d.nodes.filter(other => other.key !== n.key).map(other =>
@@ -339,7 +372,7 @@ export default function MechanicalAssemblyBench({
       const resolved = calculate ? resolveMechanicalAssembly(workspace, value) : null;
       onSave(value);
       const stamp = signature(value)!;
-      setState(old => ({ ...old, submitted: stamp, error: "", notice: "装配已保存。",
+      setState(old => ({ ...old, submitted: stamp, error: "", notice: trial ? "已更新试用装配，可加入当前工程。" : "装配已保存。",
         run: resolved ? { assembly: value, signature: stamp, basis: dependencies(workspace, value, packages), resolved } : old.run }));
     } catch (e) { setState(old => ({ ...old, error: message(e), notice: "" })); }
   }
@@ -360,6 +393,7 @@ export default function MechanicalAssemblyBench({
       const stamp = signature(nextAssembly)!;
       setSystemTrace(null);
       setSystemPlaying(false);
+      setSelectedNodeId("");
       setState({
         draft: draftOf(nextAssembly, undefined, nextMap),
         seen: signature(assembly),
@@ -477,13 +511,53 @@ export default function MechanicalAssemblyBench({
     return ordered;
   }, [d]);
 
-  const activeNode = d.nodes.find((n) => n.id === selectedNodeId) ?? d.nodes[0];
+  const activeNode = d.nodes.find((n) => n.id === selectedNodeId.split("/")[0]) ?? d.nodes[0];
+
+  function nodeMismatchSummary(n: EditNode) {
+    const parent = n.parent ? nodeOf(d, n.parent.node) : undefined;
+    const ports = mounts(parent && packages.get(parent.packageKey));
+    const pkg = packages.get(n.packageKey);
+    const items: string[] = [];
+    if (!n.packageKey) items.push("尚未选择设备包");
+    else if (!pkg?.mechanics) items.push(`设备包「${pkg ? describe(pkg) : n.packageKey}」缺少机械接口定义`);
+    if (n.parent) {
+      if (!parent || parent.key === n.key) items.push(`父实例「${idOf(d, n.parent.node) || "未指定"}」缺失或形成自环`);
+      else if (!ports.length) items.push(`父实例「${parent.label || parent.id}」未声明对外安装点`);
+      else if (!n.parent.mount || !ports.includes(n.parent.mount)) {
+        items.push(
+          n.parent.mount
+            ? `父安装点「${n.parent.mount}」与「${parent.label || parent.id}」的接口（${ports.join("、")}）不匹配`
+            : `尚未指定「${parent.label || parent.id}」的安装点（可选：${ports.join("、")}）`
+        );
+      }
+    }
+    return { parent, ports, pkg, items };
+  }
+
+  function handleTreeKeyDown(e: KeyboardEvent<HTMLDivElement>) {
+    if (!treeRows.length) return;
+    const currentIdx = Math.max(0, treeRows.findIndex(({ node }) => node.key === activeNode?.key));
+    let nextIdx = -1;
+    if (e.key === "ArrowDown") nextIdx = Math.min(treeRows.length - 1, currentIdx + 1);
+    else if (e.key === "ArrowUp") nextIdx = Math.max(0, currentIdx - 1);
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = treeRows.length - 1;
+    if (nextIdx >= 0 && nextIdx !== currentIdx) {
+      e.preventDefault();
+      const target = treeRows[nextIdx].node;
+      setSelectedNodeId(target.id);
+      treeOptionRefs.current.get(target.key)?.focus();
+    }
+  }
 
   function renderNodeEditor(n: EditNode) {
-    const parent = n.parent ? nodeOf(d, n.parent.node) : undefined, ports = mounts(parent && packages.get(parent.packageKey));
-    const next = children(d, n.key), pkg = packages.get(n.packageKey);
+    const { parent, ports, pkg, items: mismatches } = nodeMismatchSummary(n);
+    const myPorts = mounts(pkg);
+    const next = children(d, n.key);
     const linkedRows = materials.filter(r => r.binding?.kind === "device" && r.binding.key === n.packageKey);
-    return <article key={n.key} aria-label={`机械实例 ${n.id}`} className="surface-inset space-y-3 p-3.5">
+    const parentMissing = !!n.parent && (!parent || parent.key === n.key);
+    const mountMismatch = !!n.parent && !!parent && parent.key !== n.key && (!n.parent.mount || !ports.includes(n.parent.mount));
+    return <article key={n.key} aria-label={`机械实例 ${n.id}`} className="surface-inset min-w-0 space-y-3 break-words p-3.5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2">
         <div className="min-w-0">
           <p className="text-sm font-semibold">{n.label || n.id}</p>
@@ -495,8 +569,39 @@ export default function MechanicalAssemblyBench({
           <Button size="sm" variant="ghost" disabled={d.nodes.length === 1} onClick={() => remove(n)}><Trash2 />移除</Button>
         </div>
       </div>
+      {mismatches.length > 0 && (
+        <div role="alert" className="space-y-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2.5 text-xs text-amber-200">
+          <p className="flex items-center gap-1.5 font-semibold text-amber-300">
+            <AlertTriangle className="size-3.5 shrink-0" />
+            接口不匹配或待补全（{mismatches.length} 项）
+          </p>
+          <ul className="list-disc space-y-0.5 pl-4 text-[11px] leading-5">
+            {mismatches.map((msg, i) => <li key={i}>{msg}</li>)}
+          </ul>
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+            {mountMismatch && ports.length > 0 && ports.map(portId => (
+              <Button key={portId} type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                onClick={() => update(n.key, { parent: { node: parent!.key, mount: portId } })}>
+                改接到「{portId}」
+              </Button>
+            ))}
+            {(parentMissing || (mountMismatch && ports.length === 0)) && (
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                onClick={() => update(n.key, { parent: null })}>
+                改回固定基底
+              </Button>
+            )}
+            {n.packageKey && !pkg?.mechanics && available.length > 0 && (
+              <Button type="button" size="sm" variant="secondary" className="h-7 px-2 text-xs"
+                onClick={() => selectPackage(n, "")}>
+                清空并重选设备包
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(7rem,0.7fr)_minmax(0,1.6fr)]">
-        <label className="min-w-0"><span className="field-label">实例标识</span><Input value={n.id} maxLength={80} onChange={e => update(n.key, { id: e.target.value })} /></label>
+        <label className="min-w-0"><span className="field-label">实例标识</span><Input value={n.id} maxLength={80} onChange={e => { setSelectedNodeId(e.target.value); update(n.key, { id: e.target.value }); }} /></label>
         <label className="min-w-0"><span className="field-label">设备包</span>
           <select aria-label="设备包" className={selectClass} value={n.packageKey} onChange={e => selectPackage(n, e.target.value)}>
             <option value="">选择机械零件或子装配</option>
@@ -524,52 +629,65 @@ export default function MechanicalAssemblyBench({
           {linkedRows.map(r => <option value={r.id} key={r.id}>{r.name} · {r.quantity} {r.unit ?? "件"}{r.source && ` · ${r.source}`} · {r.id}</option>)}
         </select></label>
       </div>
+      {myPorts.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-2 text-[11px]">
+          <span className="text-muted-foreground">本件可用安装面：</span>
+          {myPorts.map(portId => (
+            <Button key={portId} type="button" size="sm" variant="outline" className="h-6 px-2 text-[11px]"
+              disabled={d.nodes.length >= MECHANICAL_LIMITS.nodes}
+              title={`在 ${n.label || n.id} 的「${portId}」安装面追加子件`}
+              onClick={() => addAtMount(n, portId)}>
+              <Plus className="size-3" />{portId}
+            </Button>
+          ))}
+        </div>
+      )}
     </article>;
   }
 
-  return <section className="min-w-0 space-y-3.5" aria-label="机械装配编辑器">
-    <section className="surface space-y-3 p-4" aria-label="机械装配设置">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <Layers className="size-4 text-primary" />
-          <h3 className="text-sm font-semibold sm:text-base">{assembly ? "机械装配设置" : "新建三维基本件可动装配"}</h3>
-        </div>
-        <a target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-primary hover:underline" href="https://github.com/lusipad/omg/blob/main/docs/机械安装点与子装配.md">机械安装点与子装配<ExternalLink className="size-3" /></a>
-      </div>
-      <div className="flex flex-wrap items-end justify-between gap-3">
-        <label className="min-w-56 flex-1"><span className="field-label">装配名称</span><Input className="h-8 text-sm" maxLength={160} value={d.name} onChange={e => edit({ ...d, name: e.target.value })} /></label>
-        <div className="flex flex-wrap gap-2">
-          <Button size="sm" variant="secondary" onClick={() => setCreatorOpen(true)}>
-            <PackagePlus />
-            + 新建参数化基本件
-          </Button>
-          {!trial && (
-            <>
-              <Button size="sm" variant="outline" onClick={() => loadComposablePreset("mill")}>
-                <Sparkles />
-                载入拼装式三轴铣床样板
-              </Button>
-              <Button size="sm" variant="outline" onClick={() => loadComposablePreset("feed")}>
-                <Cpu />
-                载入单轴丝杠模组
-              </Button>
-              {onSendToMujoco && checked.a && checked.issues.length === 0 && (
-                <Button size="sm" variant="secondary" onClick={() => void onSendToMujoco(checked.a!)}>
-                  <Box />
-                  编译至 MuJoCo 物理台
-                </Button>
-              )}
-            </>
-          )}
-        </div>
-      </div>
+  const presets = !trial && <div className="grid gap-3 sm:grid-cols-2">
+    {(["mill", "feed"] as const).map(kind => <button type="button" key={kind}
+      className="surface-inset flex min-w-0 items-center gap-3 overflow-hidden text-left hover:border-primary"
+      onClick={() => loadComposablePreset(kind)}>
+      <img className="h-20 w-20 object-cover sm:w-24" alt="" src={`${import.meta.env.BASE_URL}studio/${kind === "mill" ? "mill" : "pmsm"}.webp`} />
+      <span className="pr-2 text-sm font-semibold">{kind === "mill" ? "载入拼装式三轴铣床样板" : "载入单轴丝杠模组"}
+        <span className="mt-1 block text-xs font-normal text-muted-foreground">{kind === "mill" ? "多轴联动与分解" : "丝杠传动与位移"}</span>
+      </span>
+    </button>)}
+  </div>;
+  const titleField = <label className="block min-w-0 flex-1"><span className="field-label">装配名称</span>
+    <Input maxLength={160} value={d.name} onChange={e => edit({ ...d, name: e.target.value })} />
+  </label>;
+  const newPart = <Button size="sm" variant={empty ? "default" : "secondary"} onClick={() => setCreatorOpen(true)}>
+    <PackagePlus />新建参数化基本件
+  </Button>;
 
-      {activeSystems.length > 0 && (
+  return <section className="min-w-0 space-y-4" aria-label="机械装配编辑器">
+    {empty && <section className="surface grid min-w-0 items-center gap-6 p-5 sm:p-7 lg:grid-cols-[1fr_1.25fr]" aria-label="机械装配设置">
+      <div className="min-w-0 space-y-4">
+        <h2 className="flex items-center gap-2 text-xl font-semibold"><Layers className="size-5 text-primary" />先选一个基件</h2>
+        <p className="text-sm text-muted-foreground">从底座开始，后续零件通过安装点连接。</p>
+        {titleField}
+        {available.length > 0 && <label className="block"><span className="field-label">已有零件或子装配</span>
+          <select aria-label="设备包" className={selectClass} value="" onChange={e => selectPackage(d.nodes[0], e.target.value)}>
+            <option value="">选择机械零件或子装配</option>
+            {available.map(p => <option key={packageKey(p)} value={packageKey(p)}>{describe(p)}</option>)}
+          </select>
+        </label>}
+        {newPart}
+      </div>
+      {!trial && <div className="min-w-0 space-y-3">
+        <h3 className="text-sm font-semibold">从现成结构开始</h3>
+        {presets}
+        <p className="text-xs leading-5 text-muted-foreground">载入后，样板和配套零件会一同保存到当前工程。</p>
+      </div>}
+    </section>}
+    {!empty && activeSystems.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border bg-background/50 px-3 py-2 text-xs">
-          <span className="font-medium text-foreground">闭环仿真联动驱动：</span>
+          <span className="font-medium text-foreground">闭环驱动</span>
           <select
             aria-label="选择闭环系统驱动三维机构"
-            className="h-8 rounded border bg-background px-2 text-xs"
+            className="h-8 max-w-full rounded border bg-background px-2 text-xs"
             value={selectedSystem?.id ?? ""}
             onChange={(e) => {
               setDriveSystemId(e.target.value);
@@ -583,7 +701,7 @@ export default function MechanicalAssemblyBench({
           </select>
           <Button size="sm" variant="outline" disabled={systemBusy} onClick={() => void runClosedLoopDrive()}>
             <Play />
-            {systemBusy ? "求解 Modelica 闭环中..." : "按闭环仿真轨迹驱动机构运动"}
+            {systemBusy ? "求解 Modelica 闭环中..." : "运行闭环轨迹"}
           </Button>
           {systemTrace && (
             <>
@@ -603,9 +721,6 @@ export default function MechanicalAssemblyBench({
         </div>
       )}
 
-      {!available.length && <p className="text-sm text-muted-foreground">点击上方「+ 新建参数化基本件」创建铝型材、导轨、丝杠、平板或电机，或者直接「载入拼装式三轴铣床样板」立即体验可动机构与三维爆炸视图。</p>}
-    </section>
-
     {previewAssembly && (
       <Suspense fallback={<p role="status" className="surface p-4 text-xs text-muted-foreground">正在加载三维可动与爆炸视口…</p>}>
         <ArticulatedAssemblyViewport
@@ -622,16 +737,152 @@ export default function MechanicalAssemblyBench({
           onApplyCommands={(cmds) => {
             const nextCmds: Record<string, string> = { ...d.commands };
             for (const [path, val] of Object.entries(cmds)) {
-              const targetNode = d.nodes.find((n) => n.id === path);
-              const k = targetNode ? targetNode.key : path;
+              const k = remapPath(path, id => d.nodes.find(n => n.id === id)?.key ?? id);
               nextCmds[k] = String(Number(val.toFixed(3)));
             }
-            edit({ ...d, commands: nextCmds });
+            setState(old => ({ ...old, draft: { ...d, commands: nextCmds }, error: "", notice: "已写入手轮指令，保存并计算后可核对位姿。" }));
           }}
         />
       </Suspense>
     )}
 
+
+    {state.error && <p role="alert" className="break-words text-sm text-destructive">{state.error}</p>}
+    {state.notice && <p role="status" className="text-sm text-primary">{state.notice}</p>}
+    {!empty && <>
+      <div className="surface flex flex-wrap items-center justify-between gap-3 p-3 sm:px-5">
+        <div className="min-w-0">
+          <button type="button" className="break-words text-sm font-medium hover:text-primary" onClick={() => {
+            setShowAllNodes(false);
+            inspector.current?.focus({ preventScroll: true });
+            inspector.current?.scrollIntoView({ block: "start" });
+          }}><Layers className="mr-2 inline size-4 text-primary" />编辑安装点 · {activeNode?.label || activeNode?.id}</button>
+          <p className="mt-1 text-xs text-muted-foreground">{checked.issues.length ? "请先核对装配" : run ? "位姿已计算" : state.run ? "装配或指令已变化，请重新计算" : pendingEdits ? "装配有未保存修改" : "可计算末端位姿"}</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          {newPart}
+          <Button size="sm" variant="outline" onClick={() => submit(false)}><Save />{trial ? "更新试用装配" : "保存装配"}</Button>
+          <Button size="sm" disabled={!checked.a || !!checked.issues.length} onClick={() => submit(true)}><Play />{trial ? "更新并计算位姿" : "保存并计算"}</Button>
+        </div>
+      </div>
+      {!!checked.issues.length && <ul className="list-disc space-y-1 break-words pl-5 text-xs leading-5 text-amber-300">
+        {checked.issues.map((issue, i) => <li key={i}>{issue}</li>)}
+      </ul>}
+      {run && <div ref={result} className="scroll-mt-32"><MechanicalPoseResults resolved={run.resolved} /></div>}
+      <details className="surface space-y-3 p-4" aria-label="机械装配设置">
+        <summary className="cursor-pointer text-sm font-medium">装配设置 · {d.name}</summary>
+        {titleField}
+        {!trial && <>
+          <p className="text-xs text-amber-300">载入样板会替换当前装配并保存，建议先导出装配关系。</p>
+          {presets}
+        </>}
+      </details>
+      <section ref={inspector} tabIndex={-1} className="surface scroll-mt-32 space-y-3 p-4 focus:outline-none" aria-label="设备实例与安装关系">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+          <div>
+            <h3 className="text-sm font-semibold sm:text-base">
+              零件与安装点 <span className="mono ml-1 text-xs text-muted-foreground">({d.nodes.length} 个实例)</span>
+            </h3>
+            <p className="text-[11px] text-muted-foreground">在模型或结构树中选中零件，再指定设备包和父安装点。</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setShowAllNodes((v) => !v)}>
+              {showAllNodes ? "返回结构树" : "展开全部实例表单"}
+            </Button>
+            <Button size="sm" variant="outline" className="h-8 text-xs" disabled={d.nodes.length >= MECHANICAL_LIMITS.nodes} onClick={add}>
+              <Plus />添加实例
+            </Button>
+          </div>
+        </div>
+
+        {showAllNodes ? (
+          <div className="space-y-2.5">{d.nodes.map(renderNodeEditor)}</div>
+        ) : (
+          <div className="grid gap-3 lg:grid-cols-[minmax(15rem,21rem)_minmax(0,1fr)]">
+            <div
+              className="surface-inset max-h-52 lg:max-h-96 space-y-1 overflow-y-auto p-2 thin-scrollbar"
+              role="listbox"
+              aria-label="装配层级结构树"
+              onKeyDown={handleTreeKeyDown}
+            >
+              {treeRows.map(({ node, depth }) => {
+                const pkg = packages.get(node.packageKey);
+                const hasMismatch = nodeMismatchSummary(node).items.length > 0;
+                const jointType = node.coupledTo
+                  ? "随动"
+                  : pkg?.mechanics?.kind === "part"
+                    ? pkg.mechanics.joint.type === "slide"
+                      ? "移动"
+                      : pkg.mechanics.joint.type === "hinge"
+                        ? "转动"
+                        : "固定"
+                    : "结构";
+                const isSelected = activeNode?.key === node.key;
+                return (
+                  <button
+                    key={node.key}
+                    ref={(el) => { if (el) treeOptionRefs.current.set(node.key, el); else treeOptionRefs.current.delete(node.key); }}
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    onClick={() => setSelectedNodeId(node.id)}
+                    style={{ paddingLeft: `${8 + depth * 12}px` }}
+                    className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
+                      isSelected ? "bg-primary/15 font-medium text-primary" : "text-foreground/85 hover:bg-muted/60"
+                    }`}
+                  >
+                    <span className="min-w-0 truncate">{depth > 0 ? "↳ " : ""}{node.label || node.id}</span>
+                    <span className="flex shrink-0 items-center gap-1">
+                      {hasMismatch && <AlertTriangle aria-label="接口待核对" className="size-3 text-amber-400" />}
+                      <span className="rounded bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {jointType}
+                      </span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <div className="min-w-0">
+              {activeNode ? renderNodeEditor(activeNode) : <p className="text-xs text-muted-foreground">暂无零件实例。</p>}
+            </div>
+          </div>
+        )}
+      </section>
+      <section className="surface space-y-3 p-4 sm:p-5" aria-label="输出与关节指令"><h3 className="text-base font-semibold">输出与关节指令</h3>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="min-w-0"><span className="field-label">输出实例</span><select aria-label="输出实例" className={selectClass} value={endNode?.key ?? d.output.node}
+            onChange={e => { const node = nodeOf(d, e.target.value); if (node) edit({ ...d, output: { node: node.key, mount: chooseMount(packages.get(node.packageKey), d.output.mount) } }); }}>
+            {!endNode && <option value={d.output.node}>{idOf(d, d.output.node) || "未指定"}（待选择）</option>}
+            {d.nodes.map(n => <option value={n.key} key={n.key}>{n.id}</option>)}</select></label>
+          <label className="min-w-0"><span className="field-label">输出安装点</span><select aria-label="输出安装点" className={selectClass} value={d.output.mount}
+            onChange={e => edit({ ...d, output: { ...d.output, mount: e.target.value } })}><option value="">请选择对外输出</option>
+            {d.output.mount && !endPorts.includes(d.output.mount) && <option value={d.output.mount}>{d.output.mount}（待核对）</option>}
+            {endPorts.map(id => <option key={id}>{id}</option>)}</select></label>
+        </div>
+        {controls.length > 0 && <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">{controls.map(c => {
+          const unit = c.joint?.type === "slide" ? "mm" : c.joint?.type === "hinge" ? "°" : "";
+          return <div className="min-w-0" key={c.key}><label><span className="field-label break-all">指令 {c.path}{unit && `（${unit}）`}</span>
+            <Input type="number" step="any" aria-label={`指令 ${c.path}${unit ? "（" + unit + "）" : ""}`} value={d.commands[c.key] ?? String(c.inherited ?? "")}
+              onChange={e => edit({ ...d, commands: { ...d.commands, [c.key]: e.target.value } })} /></label>
+            <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              {c.joint && c.joint.type !== "fixed" ? <span>范围 {c.joint.range.join(" 至 ")} {unit}。{c.path.includes("/") ? "子装配的默认指令为" : "未指定时取"} {c.inherited} {unit}。</span> : <span>关节路径待核对。</span>}
+              {Object.hasOwn(d.commands, c.key) && <button type="button" className="text-primary hover:underline" onClick={() => {
+                const commands = { ...d.commands }; delete commands[c.key]; edit({ ...d, commands });
+              }}>{c.joint ? "沿用默认指令" : "移除这条指令"}</button>}
+            </div></div>;
+        })}</div>}
+      </section>
+    </>}
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <a target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-primary" href="https://github.com/lusipad/omg/blob/main/docs/机械安装点与子装配.md">机械安装点与子装配<ExternalLink className="size-3" /></a>
+      <div className="flex flex-wrap gap-2">
+        {onSendToMujoco && !trial && checked.a && !checked.issues.length && <Button size="sm" variant="secondary" onClick={() => void onSendToMujoco(checked.a!)}>
+          <Box />编译至 MuJoCo 物理台
+        </Button>}
+        {!empty && <Button size="sm" variant="outline" disabled={!checked.a} onClick={() => { if (checked.a) downloadJson(checked.a, checked.a.name + ".assembly.json"); }}><Download />导出装配关系</Button>}
+      </div>
+    </div>
+    {!empty && <MechanicalBundleControls key={d.id} workspace={workspace} assembly={checked.a} onInstallBundle={onInstallBundle} />}
     <Dialog open={creatorOpen} onOpenChange={setCreatorOpen}>
       <DialogContent className="max-h-[88dvh] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
@@ -649,109 +900,5 @@ export default function MechanicalAssemblyBench({
         </Suspense>
       </DialogContent>
     </Dialog>
-    <section className="surface space-y-3 p-4" aria-label="设备实例与安装关系">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-        <div>
-          <h3 className="text-sm font-semibold sm:text-base">
-            结构树与零件安装检查器 <span className="mono ml-1 text-xs text-muted-foreground">({d.nodes.length} 个实例)</span>
-          </h3>
-          <p className="text-[11px] text-muted-foreground">点击左侧结构树或上方三维视图中的任意零件，即可单独检查并修改其安装点与设备包。</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button size="sm" variant="ghost" className="h-8 text-xs" onClick={() => setShowAllNodes((v) => !v)}>
-            {showAllNodes ? "切回主从结构树视图" : "展开全部实例表单"}
-          </Button>
-          <Button size="sm" variant="outline" className="h-8 text-xs" disabled={d.nodes.length >= MECHANICAL_LIMITS.nodes} onClick={add}>
-            <Plus />添加实例
-          </Button>
-        </div>
-      </div>
-
-      {showAllNodes ? (
-        <div className="space-y-2.5">{d.nodes.map(renderNodeEditor)}</div>
-      ) : (
-        <div className="grid gap-3 lg:grid-cols-[minmax(15rem,21rem)_minmax(0,1fr)]">
-          <div className="surface-inset max-h-96 space-y-1 overflow-y-auto p-2 thin-scrollbar" role="listbox" aria-label="装配层级结构树">
-            {treeRows.map(({ node, depth }) => {
-              const pkg = packages.get(node.packageKey);
-              const jointType = node.coupledTo
-                ? "随动"
-                : pkg?.mechanics?.kind === "part"
-                  ? pkg.mechanics.joint.type === "slide"
-                    ? "移动"
-                    : pkg.mechanics.joint.type === "hinge"
-                      ? "转动"
-                      : "固定"
-                  : "结构";
-              const isSelected = activeNode?.key === node.key;
-              return (
-                <button
-                  key={node.key}
-                  type="button"
-                  role="option"
-                  aria-selected={isSelected}
-                  onClick={() => setSelectedNodeId(node.id)}
-                  style={{ paddingLeft: `${8 + depth * 12}px` }}
-                  className={`flex w-full items-center justify-between gap-2 rounded px-2 py-1.5 text-left text-xs transition-colors ${
-                    isSelected ? "bg-primary/15 font-medium text-primary" : "text-foreground/85 hover:bg-muted/60"
-                  }`}
-                >
-                  <span className="min-w-0 truncate">{depth > 0 ? "↳ " : ""}{node.label || node.id}</span>
-                  <span className="shrink-0 rounded bg-background/80 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {jointType}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="min-w-0">
-            {activeNode ? renderNodeEditor(activeNode) : <p className="text-xs text-muted-foreground">暂无零件实例。</p>}
-          </div>
-        </div>
-      )}
-    </section>
-    <section className="surface space-y-3 p-4 sm:p-5" aria-label="输出与关节指令"><h3 className="text-base font-semibold">输出与关节指令</h3>
-      <div className="grid gap-3 sm:grid-cols-2">
-        <label className="min-w-0"><span className="field-label">输出实例</span><select aria-label="输出实例" className={selectClass} value={endNode?.key ?? d.output.node}
-          onChange={e => { const node = nodeOf(d, e.target.value); if (node) edit({ ...d, output: { node: node.key, mount: chooseMount(packages.get(node.packageKey), d.output.mount) } }); }}>
-          {!endNode && <option value={d.output.node}>{idOf(d, d.output.node) || "未指定"}（待选择）</option>}
-          {d.nodes.map(n => <option value={n.key} key={n.key}>{n.id}</option>)}</select></label>
-        <label className="min-w-0"><span className="field-label">输出安装点</span><select aria-label="输出安装点" className={selectClass} value={d.output.mount}
-          onChange={e => edit({ ...d, output: { ...d.output, mount: e.target.value } })}><option value="">请选择对外输出</option>
-          {d.output.mount && !endPorts.includes(d.output.mount) && <option value={d.output.mount}>{d.output.mount}（待核对）</option>}
-          {endPorts.map(id => <option key={id}>{id}</option>)}</select></label>
-      </div>
-      {controls.length > 0 && <div className="grid gap-3 border-t pt-3 sm:grid-cols-2">{controls.map(c => {
-        const unit = c.joint?.type === "slide" ? "mm" : c.joint?.type === "hinge" ? "°" : "";
-        return <div className="min-w-0" key={c.key}><label><span className="field-label break-all">指令 {c.path}{unit && `（${unit}）`}</span>
-          <Input type="number" step="any" aria-label={`指令 ${c.path}${unit ? "（" + unit + "）" : ""}`} value={d.commands[c.key] ?? String(c.inherited ?? "")}
-            onChange={e => edit({ ...d, commands: { ...d.commands, [c.key]: e.target.value } })} /></label>
-          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-            {c.joint && c.joint.type !== "fixed" ? <span>范围 {c.joint.range.join(" 至 ")} {unit}。{c.path.includes("/") ? "子装配的默认指令为" : "未指定时取"} {c.inherited} {unit}。</span> : <span>关节路径待核对。</span>}
-            {Object.hasOwn(d.commands, c.key) && <button type="button" className="text-primary hover:underline" onClick={() => {
-              const commands = { ...d.commands }; delete commands[c.key]; edit({ ...d, commands });
-            }}>{c.joint ? "沿用默认指令" : "移除这条指令"}</button>}
-          </div></div>;
-      })}</div>}
-    </section>
-    <div className="surface space-y-3 p-4 sm:p-5">
-      {checked.issues.length > 0 && <div><h3 className="text-sm font-medium">装配待核对</h3><ul className="mt-1 list-disc space-y-1 pl-5 text-xs leading-5 text-amber-300">
-        {checked.issues.map((issue, i) => <li key={i}>{issue}</li>)}</ul></div>}
-      <div className="flex flex-wrap gap-2">
-        <Button variant="outline" onClick={() => submit(false)}><Save />保存装配</Button>
-        <Button disabled={!checked.a || !!checked.issues.length} onClick={() => submit(true)}><Play />保存并计算</Button>
-        <Button variant="ghost" disabled={!checked.a} onClick={() => { if (checked.a) downloadJson(checked.a, checked.a.name + ".assembly.json"); }}><Download />导出装配关系</Button>
-      </div>
-      {state.error && <p role="alert" className="text-sm text-destructive">{state.error}</p>}
-      {state.notice && <p role="status" className="text-xs text-primary">{state.notice}</p>}
-      {state.run && !run && <p className="text-xs text-muted-foreground">装配、指令或所需资料已变化，请重新计算。</p>}
-    </div>
-    <details className="surface p-4 text-xs">
-      <summary className="cursor-pointer font-medium text-foreground">子装配打包导出与跨工程复用</summary>
-      <div className="mt-3">
-        <MechanicalBundleControls key={d.id} workspace={workspace} assembly={checked.a} onInstallBundle={onInstallBundle} />
-      </div>
-    </details>
-    {run && <MechanicalPoseResults resolved={run.resolved} />}
   </section>;
 }

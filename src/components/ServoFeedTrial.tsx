@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { Activity, ArrowLeft, Bookmark, ChevronDown, Download, Play, RotateCcw, SlidersHorizontal, X } from "lucide-react";
 import { SERVO_AXIS_MODEL } from "@contracts/servo-axis";
 import motorManifest from "../../public/modelica/runtime/motor-axis.json";
@@ -45,28 +45,35 @@ function StepComparisonChart({
   current,
   baseline,
   cursorTimeMs,
+  onCursorTimeChange,
 }: {
   current: PmsmTrialSnapshot;
   baseline: PmsmTrialSnapshot | null;
   cursorTimeMs: number;
+  onCursorTimeChange: (nextTimeMs: number) => void;
 }) {
+  const svgRef = useRef<SVGSVGElement>(null);
+  const draggingRef = useRef(false);
+  const [dragging, setDragging] = useState(false);
+
   const w = 580;
-  const h = 236;
+  const h = 244;
   const padL = 48;
   const padR = 18;
-  const padT = 18;
-  const padB = 28;
+  const padT = 22;
+  const padB = 30;
   const plotW = w - padL - padR;
   const plotH = h - padT - padB;
 
-  const curEnd = current.result.samples.at(-1)?.timeMs ?? 100;
+  const samples = current.result.samples;
+  const curEnd = samples.at(-1)?.timeMs ?? 100;
   const baseEnd = baseline?.result.samples.at(-1)?.timeMs ?? 0;
   const maxTimeMs = Math.max(100, curEnd, baseEnd);
 
   const allValues = [
     0,
     current.targetMm,
-    ...current.result.samples.map((s) => s.positionMm),
+    ...samples.map((s) => s.positionMm),
     ...(baseline ? [baseline.targetMm, ...baseline.result.samples.map((s) => s.positionMm)] : []),
   ];
   let minY = Math.min(...allValues);
@@ -77,20 +84,83 @@ function StepComparisonChart({
   } else {
     const span = maxY - minY;
     minY -= span * 0.08;
-    maxY += span * 0.1;
+    maxY += span * 0.12;
   }
 
   const toX = (t: number) => padL + (Math.min(maxTimeMs, Math.max(0, t)) / maxTimeMs) * plotW;
   const toY = (v: number) => padT + (1 - (v - minY) / (maxY - minY)) * plotH;
 
-  const polylinePoints = (samples: readonly MotorAxisSample[]) =>
-    samples.map((s) => `${toX(s.timeMs).toFixed(1)},${toY(s.positionMm).toFixed(1)}`).join(" ");
+  const polylinePoints = (list: readonly MotorAxisSample[]) =>
+    list.map((s) => `${toX(s.timeMs).toFixed(1)},${toY(s.positionMm).toFixed(1)}`).join(" ");
 
-  const curSample = current.result.samples[nearestSample(current.result.samples, cursorTimeMs)]!;
+  const curIdx = nearestSample(samples, cursorTimeMs);
+  const curSample = samples[curIdx]!;
   const baseSample = baseline
     ? baseline.result.samples[nearestSample(baseline.result.samples, curSample.timeMs)]!
     : null;
   const baseAligned = baseSample && Math.abs(baseSample.timeMs - curSample.timeMs) < 1e-6;
+
+  function scrubFromClientX(clientX: number) {
+    const el = svgRef.current;
+    if (!el || samples.length === 0) return;
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0) return;
+    const viewX = ((clientX - rect.left) / rect.width) * w;
+    const clampedPlotX = Math.max(padL, Math.min(w - padR, viewX));
+    const ratio = (clampedPlotX - padL) / plotW;
+    const targetTime = Math.max(0, Math.min(curEnd, ratio * maxTimeMs));
+    const nextIdx = nearestSample(samples, targetTime);
+    const nextSample = samples[nextIdx];
+    if (nextSample && nextSample.timeMs !== curSample.timeMs) {
+      onCursorTimeChange(nextSample.timeMs);
+    }
+  }
+
+  function handlePointerDown(e: PointerEvent<SVGSVGElement>) {
+    if (e.button !== 0 && e.pointerType === "mouse") return;
+    draggingRef.current = true;
+    setDragging(true);
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic pointer events without active capture
+    }
+    e.currentTarget.focus({ preventScroll: true });
+    scrubFromClientX(e.clientX);
+  }
+
+  function handlePointerMove(e: PointerEvent<SVGSVGElement>) {
+    if (!draggingRef.current) return;
+    scrubFromClientX(e.clientX);
+  }
+
+  function handlePointerEnd(e: PointerEvent<SVGSVGElement>) {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setDragging(false);
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function handleKeyDown(e: KeyboardEvent<SVGSVGElement>) {
+    if (samples.length === 0) return;
+    const step = e.shiftKey ? 5 : 1;
+    let nextIdx: number | null = null;
+    if (e.key === "ArrowLeft") nextIdx = Math.max(0, curIdx - step);
+    else if (e.key === "ArrowRight") nextIdx = Math.min(samples.length - 1, curIdx + step);
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = samples.length - 1;
+    if (nextIdx !== null) {
+      e.preventDefault();
+      const target = samples[nextIdx];
+      if (target) onCursorTimeChange(target.timeMs);
+    }
+  }
 
   const xTicks = [0, 100, Math.round(maxTimeMs / 2), Math.round(maxTimeMs)]
     .filter((v, idx, arr) => v >= 0 && v <= maxTimeMs && arr.indexOf(v) === idx)
@@ -98,6 +168,14 @@ function StepComparisonChart({
   const yTicks = [minY + (maxY - minY) * 0.1, 0, current.targetMm]
     .filter((v, idx, arr) => arr.findIndex((o) => Math.abs(o - v) < (maxY - minY) * 0.12) === idx)
     .sort((a, b) => a - b);
+
+  const cursorX = toX(curSample.timeMs);
+  const cursorY = toY(curSample.positionMm);
+  const calloutW = baseAligned ? 148 : 118;
+  const calloutH = baseAligned ? 42 : 28;
+  const placeLeft = cursorX + calloutW + 14 > w - padR;
+  const calloutX = placeLeft ? Math.max(padL + 4, cursorX - calloutW - 10) : Math.min(w - padR - calloutW - 4, cursorX + 10);
+  const calloutY = Math.max(padT + 4, Math.min(h - padB - calloutH - 4, cursorY - calloutH / 2));
 
   return (
     <figure aria-label="工作台阶跃位置响应曲线" className="min-w-0">
@@ -118,11 +196,28 @@ function StepComparisonChart({
       </figcaption>
 
       <svg
+        ref={svgRef}
         viewBox={`0 0 ${w} ${h}`}
-        role="img"
-        aria-label={`工作台位置随时间变化曲线，当前游标 ${curSample.timeMs} 毫秒`}
-        className="focused-trial__chart block h-auto w-full rounded-lg border bg-background"
+        tabIndex={0}
+        role="slider"
+        aria-label="工作台位置响应曲线游标（支持点击拖动与左右方向键微调）"
+        aria-valuemin={0}
+        aria-valuemax={curEnd}
+        aria-valuenow={curSample.timeMs}
+        aria-valuetext={`${curSample.timeMs} 毫秒，工作台位置 ${curSample.positionMm.toFixed(3)} 毫米`}
+        style={{ touchAction: "none" }}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerEnd}
+        onPointerCancel={handlePointerEnd}
+        onKeyDown={handleKeyDown}
+        className={`focused-trial__chart block h-auto w-full select-none rounded-lg border bg-background outline-none transition-colors focus-visible:border-primary ${
+          dragging ? "cursor-grabbing border-primary/80" : "cursor-crosshair"
+        }`}
       >
+        {/* Interactive Plot Backdrop */}
+        <rect x={padL} y={padT} width={plotW} height={plotH} fill="transparent" />
+
         {/* Horizontal Grid & Y Labels */}
         {yTicks.map((tick) => {
           const y = toY(tick);
@@ -166,18 +261,40 @@ function StepComparisonChart({
         )}
 
         {/* Active Feedback Curve */}
-        <polyline fill="none" stroke="hsl(var(--primary))" strokeWidth="2.4" points={polylinePoints(current.result.samples)} />
+        <polyline fill="none" stroke="hsl(var(--primary))" strokeWidth="2.4" points={polylinePoints(samples)} />
 
         {/* Shared Time Cursor */}
         <line
-          x1={toX(curSample.timeMs)}
+          x1={cursorX}
           y1={padT}
-          x2={toX(curSample.timeMs)}
+          x2={cursorX}
           y2={h - padB}
-          stroke="#e9edf3"
-          strokeWidth="1.3"
+          stroke={dragging ? "hsl(var(--primary))" : "#e9edf3"}
+          strokeWidth={dragging ? "1.6" : "1.3"}
           strokeDasharray="3 3"
         />
+        <rect
+          x={Math.max(padL, Math.min(w - padR - 46, cursorX - 23))}
+          y={4}
+          width="46"
+          height="15"
+          rx="4"
+          fill="#18202c"
+          stroke="#475569"
+          strokeWidth="1"
+        />
+        <text
+          x={Math.max(padL + 23, Math.min(w - padR - 23, cursorX))}
+          y={14.5}
+          textAnchor="middle"
+          fill="#f8fafc"
+          fontFamily="Consolas, monospace"
+          fontSize="9.5"
+          fontWeight="600"
+        >
+          {curSample.timeMs}ms
+        </text>
+
         {baseAligned && baseSample && (
           <circle
             cx={toX(baseSample.timeMs)}
@@ -189,13 +306,48 @@ function StepComparisonChart({
           />
         )}
         <circle
-          cx={toX(curSample.timeMs)}
-          cy={toY(curSample.positionMm)}
-          r="4.5"
+          cx={cursorX}
+          cy={cursorY}
+          r={dragging ? "5.5" : "4.5"}
           fill="hsl(var(--primary))"
           stroke="#0b0d10"
           strokeWidth="1.5"
         />
+
+        {/* Oscilloscope Floating Readout */}
+        <g pointerEvents="none">
+          <rect
+            x={calloutX}
+            y={calloutY}
+            width={calloutW}
+            height={calloutH}
+            rx="6"
+            fill="#0d1117e8"
+            stroke="#ffffff2e"
+            strokeWidth="1"
+          />
+          <text
+            x={calloutX + 8}
+            y={calloutY + 17}
+            fill="#f8fafc"
+            fontFamily="Consolas, monospace"
+            fontSize="10.5"
+            fontWeight="600"
+          >
+            x = {curSample.positionMm.toFixed(3)} mm
+          </text>
+          {baseAligned && baseSample && (
+            <text
+              x={calloutX + 8}
+              y={calloutY + 33}
+              fill="#7dd3fc"
+              fontFamily="Consolas, monospace"
+              fontSize="10"
+            >
+              Δ = {fmtSigned(curSample.positionMm - baseSample.positionMm, 3)} mm
+            </text>
+          )}
+        </g>
 
         {/* X Axis Ticks */}
         {xTicks.map((t) => (
@@ -214,6 +366,10 @@ function StepComparisonChart({
           </g>
         ))}
       </svg>
+      <p className="mt-1.5 text-[11px] text-muted-foreground">
+        支持直接在曲线上点击或拖拽定位游标，聚焦曲线后可用 <kbd className="rounded border px-1 font-mono text-[10px]">←</kbd> /{" "}
+        <kbd className="rounded border px-1 font-mono text-[10px]">→</kbd> 逐帧微调（按住 Shift 步进 5 帧）。
+      </p>
     </figure>
   );
 }
@@ -524,6 +680,7 @@ export default function ServoFeedTrial({
                     current={displayedRun}
                     baseline={baseline && baseline.signature !== displayedRun.signature ? baseline : null}
                     cursorTimeMs={cursorTimeMs}
+                    onCursorTimeChange={setCursorTimeMs}
                   />
 
                   {/* Shared Time Cursor Control */}
@@ -532,17 +689,26 @@ export default function ServoFeedTrial({
                       <label htmlFor={cursorSliderId} className="font-medium text-foreground">
                         采样游标时刻
                       </label>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-1.5">
                         {activeSample.timeMs !== 100 && endTimeMs >= 100 && (
                           <button
                             type="button"
                             onClick={() => setCursorTimeMs(100)}
                             className="rounded border border-input px-2 py-0.5 text-[11px] text-primary hover:bg-accent"
                           >
-                            回到 100 ms
+                            100 ms
                           </button>
                         )}
-                        <output htmlFor={cursorSliderId} className="mono font-semibold text-primary">
+                        {activeSample.timeMs !== endTimeMs && (
+                          <button
+                            type="button"
+                            onClick={() => setCursorTimeMs(endTimeMs)}
+                            className="rounded border border-input px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-accent hover:text-foreground"
+                          >
+                            终点 {endTimeMs} ms
+                          </button>
+                        )}
+                        <output htmlFor={cursorSliderId} className="mono ml-1 font-semibold text-primary">
                           {activeSample.timeMs} ms
                         </output>
                       </div>

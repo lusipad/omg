@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Box, Check, Download } from "lucide-react";
+import { Box, Check, Download, FolderInput } from "lucide-react";
 import { parseImportCatalog, type ModelBundle, type ModelRef } from "@contracts/import-catalog";
 import type { ImportedRunSettings } from "@contracts/imported-physics";
 import { PICK_PLACE_EXAMPLE, ROBOT_EXAMPLES, type RobotExample } from "@contracts/robot-examples";
@@ -15,6 +15,7 @@ import { useCancelOnNewImport } from "@/hooks/useWorkbenchImport";
 import type { IncomingWorkbenchModel } from "@/lib/workbench-import";
 import { Button } from "@/components/ui/button";
 import PickPlaceAssembly from "./PickPlaceAssembly";
+import "./RobotWorkbench.css";
 
 const ImportedPhysicsWorkbench = lazy(() => import("./ImportedPhysicsWorkbench"));
 type Candidate = { ref: ModelRef; bundle: ModelBundle; source: string; version: number; stored: boolean; workcell: boolean };
@@ -247,11 +248,14 @@ export default function ImportCenterPhysics({ workspace, onChange, requested, in
     catch (cause) { setError(errorText(cause)); }
   }
   if (!source) return null;
-  return <section aria-label="所选模型预览" className="surface min-w-0 space-y-4 p-4 sm:p-5">
-    <header className="flex flex-wrap items-start justify-between gap-3">
+  return <section aria-label="所选模型预览" className="min-w-0 space-y-3">
+    {(shown || !catalogue || busy) && <header className="flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
         {!catalogue && <h2 className="flex items-center gap-2 break-all text-base font-semibold"><Box className="size-4 shrink-0 text-primary" />{shown?.ref.name ?? requested?.name ?? "物理模型"}</h2>}
-        {shown && <p className="mt-1 break-all text-xs text-muted-foreground">{shown.bundle.entry} · {shown.bundle.files.length} 个文件</p>}
+        {shown && <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className="mono break-all">{shown.bundle.entry} · {shown.bundle.files.length} 个文件</span>
+          {catalogue && !installed && !shown.stored && <span>{shown.ref.run ? "加入时保存上次运行工况" : "加入工程前，试跑不会写入工程"}</span>}
+        </p>}
         {catalogue && installed && shown && !shown.stored && <p className="mt-1 text-xs text-muted-foreground">当前工程已有此模型，加入时会保留工程中已保存的工况。</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -260,10 +264,10 @@ export default function ImportCenterPhysics({ workspace, onChange, requested, in
         {shown && <>
           <Button size="sm" variant="outline" onClick={download}><Download />{shown.workcell ? "下载工位 ZIP" : "下载模型 ZIP"}</Button>
           {shown.stored ? <span className="inline-flex items-center gap-1 text-xs text-primary"><Check />{catalogue ? "已加入当前工程" : "已安装"}</span> :
-            <Button size="sm" disabled={!ready || Boolean(busy)} onClick={() => void install()}>加入当前工程</Button>}
+            <Button size="sm" variant="outline" disabled={!ready || Boolean(busy)} onClick={() => void install()}><FolderInput />加入当前工程</Button>}
         </>}
       </div>
-    </header>
+    </header>}
     {selection && selection.entries.length > 1 && <label className="block"><span className="field-label">模型入口文件</span>
       <select aria-label="模型入口文件" className="h-9 w-full rounded-md border bg-background px-2 text-sm" value={entry} onChange={(event) => selectEntry(event.target.value)}>
         <option value="">请选择需要编译的模型入口</option>{selection.entries.map((path) => <option key={path} value={path}>{path}</option>)}

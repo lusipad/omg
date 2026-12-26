@@ -21,13 +21,13 @@ export default function So101Workbench({ workspace, onChange, onImportFile, onIm
   const fileInput = useRef<HTMLInputElement>(null);
 
   const controls = <div className="flex flex-wrap gap-2">
-    <Button size="sm" variant={assembly ? "outline" : "default"} onClick={() => onImportText(so101BomSource.rawUrl, "README.md", { source: so101BomSource.rawUrl })}>
-      <Download />导入官方采购表
-    </Button>
-    <Button size="sm" variant="outline" onClick={() => onImportText(new URL(bomUrl, document.baseURI).href, "follower-bom.md", { source: `本站核对表 · ${so101BomSource.documentUrl}` })}>
+    <Button variant={assembly ? "outline" : "default"} onClick={() => onImportText(new URL(bomUrl, document.baseURI).href, "follower-bom.md", { source: `本站核对表 · ${so101BomSource.documentUrl}` })}>
       <Layers3 />使用本地核对表
     </Button>
-    <Button size="sm" variant="outline" onClick={() => fileInput.current?.click()}><FileUp />导入 BOM 文件</Button>
+    <Button variant="outline" onClick={() => onImportText(so101BomSource.rawUrl, "README.md", { source: so101BomSource.rawUrl })}>
+      <Download />导入官方采购表
+    </Button>
+    <Button variant="outline" onClick={() => fileInput.current?.click()}><FileUp />导入 BOM 文件</Button>
     <input ref={fileInput} type="file" className="hidden" accept=".md,.markdown,.txt,text/markdown,text/plain" aria-label="导入 SO-101 BOM 文件" onChange={(event) => {
       const file = event.currentTarget.files?.[0];
       event.currentTarget.value = "";
@@ -36,14 +36,15 @@ export default function So101Workbench({ workspace, onChange, onImportFile, onIm
   </div>;
 
   return <div className="space-y-4">
-    <section className={`surface p-4 sm:p-5 ${assembly ? "" : "grid items-center gap-5 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"}`} aria-label="SO-101 从臂装配">
-      <div className="min-w-0">
+    <section className={`surface overflow-hidden ${assembly ? "" : "grid items-center lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)]"}`} aria-label="SO-101 从臂装配">
+      {!assembly && <img src={`${modelBase}preview.png`} width={1246} height={737} alt="SO-101 从臂在 MuJoCo 中运行时的姿态和夹爪末端轨迹" className="w-full bg-background" />}
+      <div className={assembly ? "min-w-0 p-4" : "min-w-0 p-5 sm:p-8"}>
         <div className={assembly ? "flex flex-wrap items-start justify-between gap-4" : "space-y-4"}>
           <div className="min-w-0">
-            <h2 className="flex items-center gap-2 text-lg font-semibold"><Bot className="size-5 text-primary" />SO-101 从臂</h2>
+            <h2 className="flex items-center gap-2 text-lg font-semibold"><Bot className="size-5 text-primary" />{assembly ? "SO-101 从臂" : "装配 SO-101 从臂"}</h2>
             <p className="mt-1.5 max-w-2xl text-sm leading-6 text-muted-foreground">{assembly
-              ? "已绑定 Follower 新标定模型。关节指令使用角度，末端位置取夹爪工具坐标系的原点。"
-              : "载入单从臂采购清单，或导入上游项目的 README.md。系统按清单匹配舵机，从官方模型读取连杆、转轴和惯量。"}</p>
+              ? "已绑定 Follower 新标定模型。读数口径：工具点固定在夹爪本体，只转活动夹片时工具坐标不变，请读夹爪关节角。"
+              : "选择采购清单并核对六个舵机。装配后可编辑动作，在三维模型上回放并比较关节响应。"}</p>
           </div>
           {controls}
         </div>
@@ -67,7 +68,6 @@ export default function So101Workbench({ workspace, onChange, onImportFile, onIm
           <a href={SO101_UPSTREAM} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 hover:text-primary">模型来源<ExternalLink className="size-3.5" /></a>
         </div>
       </div>
-      {!assembly && <img src={`${modelBase}preview.png`} width={1246} height={737} alt="SO-101 从臂在 MuJoCo 中运行时的姿态和夹爪末端轨迹" className="w-full rounded-md border bg-background" />}
     </section>
     {assembly && <Suspense fallback={<p className="p-4 text-sm text-muted-foreground">正在打开机械臂仿真…</p>}>
       <MotionBench waypoints={assembly.waypoints} onChange={(next) => onChange({ ...workspace, so101: { ...assembly, waypoints: parseSo101Motion(next) } })} />

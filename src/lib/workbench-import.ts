@@ -1,6 +1,6 @@
 import { MODEL_LIMITS, type MaterialRow } from "@contracts/import-catalog";
 import { createDocumentMaterial } from "@contracts/material-import";
-import { emptyWorkspace, installPackage } from "@contracts/twin-simulation";
+import { emptyWorkspace, installPackage, type TwinWorkspace } from "@contracts/twin-simulation";
 import { canReadOfficialSource, MAX_SOURCE_DOCUMENT_BYTES } from "@contracts/twin-source-url";
 import {
   decodeImportUtf8, GCODE_FILE_EXTENSIONS, IMPORT_TEXT_ACCEPT, IMPORT_TEXT_LIMITS, outerFence, parseImportText,
@@ -11,11 +11,11 @@ import { downloadableSource } from "./bom-sources";
 import type { ModelSelection, RestoredProject } from "./model-files";
 import { fetchSourceText } from "./twin-source-text";
 
-export type WorkbenchImportOptions = { hint?: TextImportHint; source?: string; title?: string };
+export type WorkbenchImportOptions = { hint?: TextImportHint; source?: string; title?: string; bomPackages?: TwinWorkspace["packages"] };
 type Origin = { name: string; source?: string; title?: string };
 export type WorkbenchImportCandidate = Origin & (
   | Exclude<ParsedTextImport, { kind: "materials" | "project" }>
-  | (Extract<ParsedTextImport, { kind: "materials" }> & { text: string })
+  | (Extract<ParsedTextImport, { kind: "materials" }> & { text: string; bomPackages?: TwinWorkspace["packages"] })
   | (Extract<ParsedTextImport, { kind: "project" }> & Partial<Omit<RestoredProject, "workspace">>)
   | { kind: "source-link"; url: string }
 );
@@ -33,6 +33,11 @@ export const WORKBENCH_FILE_ACCEPT = [IMPORT_TEXT_ACCEPT, ...modelExtensions.map
 const extension = (name: string) => name.match(/\.([^./\\]+)$/)?.[1].toLowerCase() ?? "";
 const fileExtension = (file: File) => extension(file.name) || (file.type === "application/pdf" ? "pdf" : "");
 const pagesPdfMessage = "公开站点请复制 PDF 的相关章节，使用“粘贴内容或链接”导入手册。";
+
+export function materialImportWorkspace(workspace: TwinWorkspace, candidate: WorkbenchImportCandidate) {
+  return candidate.kind === "materials" && candidate.bomPackages
+    ? candidate.bomPackages.reduce(installPackage, workspace) : workspace;
+}
 
 export function importMaterialRows(candidate: Extract<WorkbenchImportCandidate, { kind: "manual" | "materials" }>, overrides: ImportOverrides = {}): MaterialRow[] {
   const source = (overrides.source ?? candidate.source)?.trim() || undefined;
@@ -80,7 +85,7 @@ async function inspectBundle(files: File[], origin: Origin, signal?: AbortSignal
 function textCandidate(text: string, name: string, options: WorkbenchImportOptions): WorkbenchImportCandidate {
   const parsed = parseImportText(text, name, options);
   const origin = { name, source: options.source?.trim() || undefined, title: options.title?.trim() || undefined };
-  if (parsed.kind === "materials") return { ...parsed, ...origin, text };
+  if (parsed.kind === "materials") return { ...parsed, ...origin, text, bomPackages: options.bomPackages };
   return { ...parsed, ...origin };
 }
 

@@ -1,7 +1,9 @@
-import { deriveDeviceCompositions } from "./device-composition-edit";
+import { deviceCompositionClosure } from "./device-composition";
+import { cncComponents, limitMachineMotion, resolveCncHardware } from "./cnc-hardware";
 import { parseFactoryLayout, type FactoryLayout } from "./factory";
 import { applyFactoryStructureRevision } from "./factory-structure";
-import { inspectMotorAxisPort, resolveMotorAxis, resolveServoMotor } from "./motor-assembly";
+import { resolveMachining } from "./machining";
+import { deriveMotorMounts, inspectMotorAxisPort, resolveMotorAxis, resolveServoMotor } from "./motor-assembly";
 import { packageKey, parseDevicePackage, type DevicePackage, type ModelReference, type MotorAxisPort } from "./twin-device";
 import type { TwinWorkspace } from "./twin-simulation";
 
@@ -57,13 +59,16 @@ export function resolveContourMount(workspace: TwinWorkspace, layout: FactoryLay
   if (!resource) throw new Error(`工厂中没有机床实例 ${resourceId}。`);
   const root = workspace.packages.find(pkg => packageKey(pkg) === resource.packageKey);
   if (!root) throw new Error(`“${resource.name}”的机床修订尚未安装。`);
-  const { contour, axisPorts, requiresUpgrade } = contourPorts(root, template);
-  if (!sameModel(contour.modelRef, CONTOUR_REF)) throw new Error(`轮廓模型 ${contour.modelRef.id} @ ${contour.modelRef.version} 在当前运行器中不可用。`);
-  const ports = xyz(axis => axisPorts.find(port => port.id === contour.axes[axis])!);
+  const { contour: profile, axisPorts, requiresUpgrade } = contourPorts(root, template);
+  const components = cncComponents(workspace, root);
+  const machining = resource.machining && resolveMachining(workspace, resource.machining);
+  const hardware = resolveCncHardware(workspace, components, machining?.stock.heightMm);
+  const declared = xyz(axis => axisPorts.find(port => port.id === profile.axes[axis])!);
+  if (!sameModel(profile.modelRef, CONTOUR_REF)) throw new Error(`轮廓模型 ${profile.modelRef.id} @ ${profile.modelRef.version} 在当前运行器中不可用。`);
   const mounts = xyz((axis, index) => {
-    const port = ports[index];
+    const port = declared[index];
     if (!port) throw new Error(`缺少轮廓 ${axis.toUpperCase()} 轴所引用的电机端口。`);
-    if (ports.slice(0, index).some(other => prefix(other.path, port.path) || prefix(port.path, other.path))) {
+    if (declared.slice(0, index).some(other => prefix(other.path, port.path) || prefix(port.path, other.path))) {
       throw new Error("三个坐标轴必须占用互相独立的物理轴槽位，不能重合或互为祖先。");
     }
     const mount = inspectMotorAxisPort(workspace, resource, root, port);
@@ -72,44 +77,63 @@ export function resolveContourMount(workspace: TwinWorkspace, layout: FactoryLay
       throw new Error(`“${port.name}”槽位上已有部件的电机接口与轮廓模板不一致。`);
     return mount;
   });
+  const ports = xyz((_, i) => mounts[i].port);
+  const contour = limitMachineMotion(profile, mounts, hardware);
   const compatibleMotors = compatibleContourMotors(workspace, ports);
   const xMotor = mounts[0].motor;
+  const commonMotorKey = mounts.every(m => m.motorKey === mounts[0].motorKey) ? mounts[0].motorKey : undefined;
+  // 旧机床可沿用 X 轴补齐占位件，已有的不同电机修订不能被推荐值覆盖。
+  const keepInstalled = !commonMotorKey && (!requiresUpgrade || mounts.slice(1).some(m =>
+    m.motor?.motorPhysics?.kind === "motor" && m.motorKey !== mounts[0].motorKey));
   const recommended = xMotor?.motorPhysics?.kind === "motor"
     ? compatibleMotors.find(device => packageKey(device) === mounts[0].motorKey)
     : compatibleMotors.length === 1 ? compatibleMotors[0] : undefined;
-  return { resource, root, contour, axisPorts, ports, mounts, requiresUpgrade, compatibleMotors,
-    recommendedMotorKey: recommended ? packageKey(recommended) : undefined };
+  return { resource, root, contour, axisPorts, ports, mounts, requiresUpgrade, compatibleMotors, commonMotorKey, components, hardware, machining,
+    recommendedMotorKey: !keepInstalled && recommended ? packageKey(recommended) : undefined };
 }
 
 export function mountContourMotors(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string,
   motorKey: string, newRootRevision: string, template?: DevicePackage) {
   const { root, contour, axisPorts, mounts, ports, requiresUpgrade } = resolveContourMount(workspace, layout, resourceId, template);
   const { motor } = resolveServoMotor(workspace, motorKey);
-  const incompatible = ports.find(port => port.fit !== motor.motorPhysics!.fit);
-  if (incompatible) throw new Error(`电机 ${motor.model} 的配合接口 ${motor.motorPhysics!.fit} 与 ${incompatible.name} 的 ${incompatible.fit} 不匹配。`);
-  const edits = mounts.flatMap(mount => {
-    if (mount.motorKey === motorKey) return [];
-    const composition = mount.axis.composition;
-    if (composition?.kind !== "assembly") throw new Error(`“${mount.port.name}”的电机槽由机械安装点维护，请核对轴装配关系。`);
-    return [{ path: mount.port.path, composition: { ...composition, parts: composition.parts.map(slot =>
-      slot.id === mount.port.motorSlot ? { ...slot, packageKey: motorKey } : slot) } }];
-  });
   let next = { workspace, layout };
-  if (edits.length || requiresUpgrade) {
+  if (requiresUpgrade || mounts.some(m => m.motorKey !== motorKey)) {
     const rootKey = packageKey(root);
-    const derived = deriveDeviceCompositions(workspace, rootKey, edits, newRootRevision, [], requiresUpgrade ? { contour, axisPorts } : undefined);
+    const derived = deriveMotorMounts(workspace, root, mounts, motor, newRootRevision, axisPorts, root.contour ?? contour);
     next = applyFactoryStructureRevision(workspace, layout, resourceId, rootKey, derived.workspace, derived.rootKey);
   }
   for (const port of ports) resolveMotorAxis(next.workspace, next.layout, resourceId, port.id, 0);
   return next;
 }
 
-export function resolveContourAxes(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string) {
+function resolveInstalledAxes(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string, mode: "assembly" | "run" | "native") {
   const mount = resolveContourMount(workspace, layout, resourceId);
-  const motorKey = mount.mounts[0].motorKey;
-  if (mount.mounts.some(axis => axis.motorKey !== motorKey)) throw new Error("三根轴的电机修订不一致，请先将同一电机型号与修订装入 X、Y、Z。");
+  if (mode === "native" && !mount.commonMotorKey) throw new Error("三根轴的电机修订不一致，原生 Modelica 工程要求 X、Y、Z 共用同一电机修订。");
+  if (mode !== "assembly" && mount.hardware.fixture && !mount.hardware.clamp) {
+    throw new Error("当前夹具无法夹持预演毛坯，请在刀具与工件中装入合适尺寸的毛坯。");
+  }
+  const spindle = mount.root.composition?.kind === "assembly" && mount.root.composition.parts.find(p => p.id === "spindle");
+  if (spindle && (spindle.quantity !== 1 || !workspace.packages.some(p => packageKey(p) === spindle.packageKey))) {
+    throw new Error("主轴数量不符或缺少主轴修订。");
+  }
   const axes = xyz((_, i) => resolveMotorAxis(workspace, layout, resourceId, mount.ports[i].id, 0));
-  return { ...mount, motorKey, motor: axes[0].motor, axes };
+  const { missing } = deviceCompositionClosure(workspace.packages, [mount.resource.packageKey]);
+  if (missing.length) throw new Error(`整机装配缺少引用的部件修订，请先补齐：${missing.join("、")}。`);
+  return { ...mount, axes, movingMassKg: xyz((_, i) => axes[i].parameters.tableMassKg) };
+}
+
+export function inspectCncAssembly(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string) {
+  return resolveInstalledAxes(workspace, layout, resourceId, "assembly");
+}
+
+export function resolveIndependentContourAxes(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string) {
+  return resolveInstalledAxes(workspace, layout, resourceId, "run");
+}
+
+/** 原生工程的三个轴共用一个 AssembledMotor 定义。 */
+export function resolveContourAxes(workspace: TwinWorkspace, layout: FactoryLayout, resourceId: string) {
+  const bound = resolveInstalledAxes(workspace, layout, resourceId, "native");
+  return { ...bound, motorKey: bound.axes[0].motorKey, motor: bound.axes[0].motor };
 }
 
 export function setContourProgram(layout: FactoryLayout, resourceId: string, program: string): FactoryLayout {

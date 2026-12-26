@@ -7,6 +7,7 @@ import {
 } from "./energy-ports";
 import type { ModelBundle } from "./import-catalog";
 import type { ImportedRunSettings } from "./imported-physics";
+import { machinedInertia } from "./machined-inertia";
 import {
   inspectMechanicalAssembly,
   type MechanicalAssembly,
@@ -106,6 +107,7 @@ export interface CompiledMujocoResult {
     readonly equalityCount: number;
     readonly tendonCount: number;
     readonly totalMassKg: number;
+    readonly machinedMassKg?: number;
     readonly baseMobility: "fixed" | "free";
     readonly arena: ArenaPresetId;
   };
@@ -209,6 +211,7 @@ function resolveDefaultFinish(spec: PrimitivePartSpec): PrimitiveFinish {
 function estimatePartMassKg(pkg: DevicePackage | undefined, finish: PrimitiveFinish): number {
   const explicitMass = pkg?.parameters?.massKg;
   if (explicitMass && explicitMass.status !== "pending" && typeof explicitMass.value === "number" && explicitMass.value > 0) {
+    if (pkg?.machined) return explicitMass.value;
     return Math.min(80, Math.max(0.02, explicitMass.value));
   }
   if (!pkg?.primitive) return 0.25;
@@ -935,6 +938,7 @@ export function compileAssemblyToMujoco(
   let bodyCount = 0;
   let jointCount = 0;
   let totalMassKg = 0;
+  let machinedMassKg = 0;
   const actuatorLines: string[] = [];
   const actuatorMeta: CompiledMujocoActuatorMeta[] = [];
   const motorCouplings: CompiledMotorCouplingMeta[] = [];
@@ -1042,6 +1046,13 @@ export function compileAssemblyToMujoco(
 
     const lines: string[] = [];
     lines.push(`${indent}<body name="${escAttr(bodyName)}" pos="${posStr}" quat="${quatStr}">`);
+    if (node.pkg?.machined) {
+      // 惯量独立于碰撞包络，保留微小惯量积，避免六位小数舍入为零。
+      const { massKg, centerMm, inertiaKgM2 } = machinedInertia(node.pkg.machined);
+      machinedMassKg += massKg;
+      const centerM = centerMm.map(mm => mm * 0.001).join(" ");
+      lines.push(`${indent}  <inertial pos="${centerM}" mass="${massKg}" fullinertia="${inertiaKgM2.join(" ")}"/>`);
+    }
 
     if (node.parentPath === null && baseMobility === "free") {
       jointCount++;
@@ -1158,8 +1169,9 @@ export function compileAssemblyToMujoco(
         ? `contype="1" conaffinity="2" condim="4" friction="1.85 0.02 0.005" solref="0.004 1"`
         : `contype="1" conaffinity="2" condim="3" friction="0.8 0.008 0.002" solref="0.005 1"`;
       const sizeStr = g.sizeM.map(fmt).join(" ");
+      const mass = node.pkg?.machined ? String(g.massKg) : fmt(g.massKg);
       lines.push(
-        `${indent}  <geom name="${escAttr(gName)}" type="${g.kind}" pos="${fmt(g.posM[0])} ${fmt(g.posM[1])} ${fmt(g.posM[2])}" quat="${fmtQuatWxyz(g.quat)}" size="${sizeStr}" mass="${fmt(g.massKg)}" ${contactAttrs} rgba="${g.rgba}"/>`,
+        `${indent}  <geom name="${escAttr(gName)}" type="${g.kind}" pos="${fmt(g.posM[0])} ${fmt(g.posM[1])} ${fmt(g.posM[2])}" quat="${fmtQuatWxyz(g.quat)}" size="${sizeStr}" mass="${mass}" ${contactAttrs} rgba="${g.rgba}"/>`,
       );
     }
 
@@ -1392,7 +1404,8 @@ export function compileAssemblyToMujoco(
       actuatorCount: actuatorMeta.length,
       equalityCount: equalityLines.length,
       tendonCount: closureBindings.filter((b) => b.closure.kind === "spring").length,
-      totalMassKg: Number(totalMassKg.toFixed(3)),
+      totalMassKg: machinedMassKg ? totalMassKg : Number(totalMassKg.toFixed(3)),
+      ...(machinedMassKg && { machinedMassKg }),
       baseMobility,
       arena,
     },

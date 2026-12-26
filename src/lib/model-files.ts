@@ -1,9 +1,11 @@
 import { zipSync } from "three/examples/jsm/libs/fflate.module.js";
 import { MODEL_LIMITS, MAX_PROJECT_JSON_BYTES, type ModelBundle, type ModelFile, type ModelRef } from "@contracts/import-catalog";
+import { resolveMachining } from "@contracts/machining";
 import { hasWorkspaceShape, parseWorkspace, type TwinWorkspace } from "@contracts/twin-simulation";
 import { packageKey } from "@contracts/twin-device";
 import type { MotorAxisLocation } from "@contracts/studio-navigation";
 import { readStoredModel, writeModels, type StoredModel } from "./model-store";
+import cutFeed from "../../public/modelica/runtime/cut-feed-axis.json";
 
 export type { StoredModel } from "./model-store";
 export type ModelSelection = { files: ModelFile[]; entries: string[] };
@@ -510,12 +512,59 @@ function matchesSnapshot(actual: unknown, expected: unknown): boolean {
   return Object.keys(record).length === fields.length && fields.every(([k, v]) => Object.hasOwn(record, k) && matchesSnapshot(record[k], v));
 }
 
-async function restoreContourFocus(workspace: TwinWorkspace, descriptor: Record<string, unknown>, file?: SourceFile, signal?: AbortSignal) {
+export function contourLoadDescriptor(knots: number, sha256: string, modelSha256: string) {
+  return { file: "loads.txt", sha256, modelSha256, knots, model: cutFeed.model, version: cutFeed.version,
+    columns: ["timeS", "forceX", "forceY", "forceZ", "removedMassKg"], units: ["s", "N", "N", "N", "kg"],
+    hold: "constant", frame: "workpiece", direction: "positive_along_axis", massAxis: "Y" };
+}
+
+async function checkCuttingLoads(files: ReadonlyMap<string, SourceFile>, descriptor: Record<string, unknown>,
+  times: Float64Array, stockMassKg: number, signal?: AbortSignal) {
+  async function read(path: string) {
+    const file = files.get(path);
+    if (!file || file.size > maxFileBytes) throw new Error(`切削载荷复算缺少 ${path} 或文件超限。`);
+    return (await file.read(signal)).data;
+  }
+  const sources = { "GouyuanCutFeed.mo": cutFeed.sourceSha256, ...cutFeed.dependencySha256 };
+  if (descriptor.wasmSha256 !== cutFeed.wasmSha256 || !matchesSnapshot(descriptor.sourceSha256, sources)) {
+    throw new Error("切削进给模型与已验证的工件来源不一致。");
+  }
+  for (const [source, hash] of Object.entries(sources)) {
+    if (await sha256Hex(await read(source)) !== hash) throw new Error(`切削复算源码 ${source} 的摘要不符。`);
+  }
+  const ref = descriptor.reference as Record<string, unknown> | undefined;
+  if (ref?.file !== "reference.txt" || ref.knots !== times.length || ref.sha256 !== await sha256Hex(await read("reference.txt"))) {
+    throw new Error("切削复算参考表或结点数与工序不一致。");
+  }
+  const data = await read("loads.txt");
+  const expected = contourLoadDescriptor(times.length, await sha256Hex(data), await sha256Hex(await read("ContourRun.mo")));
+  if (!matchesSnapshot(descriptor.loads, expected)) throw new Error("切削载荷表、方向、减重轴或模型绑定与工序快照不符。");
+  const body = utf8.decode(data), header = `#1\ndouble loads(${times.length},5)\n`;
+  if (!body.startsWith(header)) throw new Error("切削载荷表的矩阵尺寸不符。");
+  let offset = header.length, previous = 0;
+  for (let i = 0; i < times.length; i++) {
+    if (i % 4096 === 0) signal?.throwIfAborted();
+    const next = body.indexOf("\n", offset);
+    if (next < offset || next - offset > 256) throw new Error("切削载荷表缺行或行长异常。");
+    const values = body.slice(offset, next).split(" ").map(s => s ? Number(s) : NaN);
+    if (values.length !== 5 || !values.every(Number.isFinite) || Math.abs(values[0] - times[i]) > 1e-9 ||
+        values[4] < previous || values[4] > stockMassKg || (i === 0 && values.some(n => n !== 0))) {
+      throw new Error("切削载荷时钟、初始状态或累计去料质量与工序不符。");
+    }
+    previous = values[4];
+    offset = next + 1;
+  }
+  if (offset !== body.length) throw new Error("切削载荷表含有多余数据。");
+}
+
+async function restoreContourFocus(workspace: TwinWorkspace, descriptor: Record<string, unknown>,
+  files: ReadonlyMap<string, SourceFile>, signal?: AbortSignal) {
   const layout = workspace.factories![0], id = descriptor.resourceId;
   const resource = layout.resources.find(r => r.id === id);
   if (layout.id !== descriptor.layoutId || !resource || resource.packageKey !== descriptor.rootKey) {
     throw new Error("三轴加工的工厂、机床实例或整机修订与工程快照不符。");
   }
+  if (!matchesSnapshot(descriptor.machining, resource.machining)) throw new Error("三轴加工的刀具、毛坯或主轴转速与工序快照不符。");
   const { resolveContourAxes, CONTOUR_AXES } = await import("@contracts/cnc-contour");
   signal?.throwIfAborted();
   const machine = resolveContourAxes(workspace, layout, resource.id);
@@ -528,6 +577,7 @@ async function restoreContourFocus(workspace: TwinWorkspace, descriptor: Record<
     parameters: tracked(a.parameters), parameterSources: tracked(a.sources),
   }));
   if (!matchesSnapshot(descriptor.axes, axes)) throw new Error("X、Y、Z 的轴修订、电机槽位或参数来源与工程快照不符。");
+  const file = files.get("program.nc");
   const program = resource.contourRun?.program;
   if (!file || program === undefined) throw new Error("三轴加工缺少 program.nc 或机床实例上的程序。");
   const bytes = encode.encode(program);
@@ -535,6 +585,13 @@ async function restoreContourFocus(workspace: TwinWorkspace, descriptor: Record<
   const actual = (await file.read(signal)).data;
   if (!actual.every((v, i) => v === bytes[i]) || !matchesSnapshot(descriptor.program, { file: file.path, sha256: await sha256Hex(actual) })) {
     throw new Error("program.nc、程序 SHA-256 或机床实例保存的程序不符。");
+  }
+  // 早期工序仅携带初始装夹质量。新载荷表、模型或其标识任一存在就须完整核对。
+  if (descriptor.loads !== undefined || files.has("loads.txt") || files.has("GouyuanCutFeed.mo") || descriptor.wasmSha256 === cutFeed.wasmSha256) {
+    if (!machine.machining) throw new Error("切削载荷缺少对应的刀具与毛坯。");
+    const { planContourProgram } = await import("@contracts/contour-plan");
+    const { timesS } = planContourProgram(program, machine.contour);
+    await checkCuttingLoads(files, descriptor, timesS, machine.machining.stock.massKg, signal);
   }
   signal?.throwIfAborted();
   return resource.id;
@@ -561,8 +618,11 @@ async function readFactorySnapshot(entries: SourceFile[], signal?: AbortSignal) 
     const workspace = parseWorkspace(JSON.parse(utf8.decode((await meta.read(signal)).data)));
     signal?.throwIfAborted();
     if (workspace.factories?.length !== 1 || workspace.catalog?.models.length) throw new Error("Modelica 工厂快照须包含一座自带设备修订的工厂。");
+    for (const { machining } of workspace.factories[0].resources) {
+      if (machining) resolveMachining(workspace, machining);
+    }
     if (kind === "cnc-contour-map") {
-      const contourFocus = await restoreContourFocus(workspace, descriptor, byName.get("program.nc"), signal);
+      const contourFocus = await restoreContourFocus(workspace, descriptor, byName, signal);
       return { workspace, models: [] as StoredModel[], contourFocus };
     }
     if (kind === "motor-axis-map") {
@@ -571,6 +631,13 @@ async function readFactorySnapshot(entries: SourceFile[], signal?: AbortSignal) 
       const port = root?.axisPorts?.find(a => a.id === descriptor.axisId);
       if (layout.id !== descriptor.layoutId || !resource || resource.packageKey !== descriptor.rootKey || !port) {
         throw new Error("电机轴试验的安装实例、设备修订或轴安装位与工程快照不符。");
+      }
+      if (resource.machining) {
+        const { resolveMotorAxis } = await import("@contracts/motor-assembly");
+        const axis = resolveMotorAxis(workspace, layout, resource.id, port.id);
+        if (!matchesSnapshot(descriptor.parameters, axis.parameters) || !matchesSnapshot(descriptor.parameterSources, axis.sources)) {
+          throw new Error("电机轴试验的工序参数或载荷来源与工程快照不符。");
+        }
       }
       return { workspace, models: [] as StoredModel[], motorFocus: { resourceId: resource.id, axisId: port.id } };
     }

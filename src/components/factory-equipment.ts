@@ -3,16 +3,16 @@ import type { FactoryRunResource } from "@/lib/factory-runtime";
 
 type Triple = [number, number, number];
 const colors = {
-  base: 0x283d42,
-  steel: 0x739192,
-  light: 0xc4d3ca,
-  cabinet: 0x8ea5a1,
-  teal: 0x377d7d,
-  glass: 0x213d48,
-  orange: 0xd58b4e,
-  tire: 0x182727,
-  cyan: 0x7cddd4,
-  yellow: 0xe6b662,
+  base: 0x222d40,
+  steel: 0x8f9cb3,
+  light: 0xe1e7ef,
+  cabinet: 0xb4c2d4,
+  panel: 0x48668e,
+  glass: 0x18263a,
+  orange: 0xff762a,
+  tire: 0x131923,
+  cyan: 0x84d3ff,
+  yellow: 0xffb33f,
 };
 
 /** 工艺符号的尺寸只用于辨认设备，场内坐标来自厂区布局。 */
@@ -47,14 +47,14 @@ export function factoryMeshes() {
   }
   function cnc(g: THREE.Group) {
     box(g, colors.base, [1.79, 0.18, 1.12], [0, 0.1, 0]);
-    box(g, colors.teal, [1.75, 0.36, 1.04], [0, 0.33, 0]);
+    box(g, colors.panel, [1.75, 0.36, 1.04], [0, 0.33, 0]);
     box(g, colors.cabinet, [1.7, 0.77, 0.84], [0, 0.86, -0.08]);
     box(g, colors.light, [1.78, 0.12, 1.04], [0, 1.28, 0]);
     box(g, colors.light, [0.22, 0.81, 0.15], [-0.74, 0.87, 0.43]);
     box(g, colors.light, [0.31, 0.81, 0.15], [0.7, 0.87, 0.43]);
     box(g, colors.base, [1.16, 0.66, 0.13], [-0.02, 0.89, 0.39]);
     for (const x of [-0.31, 0.24]) {
-      box(g, colors.teal, [0.53, 0.62, 0.1], [x, 0.88, 0.47]);
+      box(g, colors.panel, [0.53, 0.62, 0.1], [x, 0.88, 0.47]);
       box(g, colors.glass, [0.41, 0.37, 0.035], [x, 0.94, 0.531]);
       box(g, colors.steel, [0.05, 0.19, 0.06], [x + 0.19, 0.77, 0.54]);
     }
@@ -94,7 +94,7 @@ export function factoryMeshes() {
       box(g, colors.base, [0.22, 0.045, 0.69], [x, 0.033, 0]);
     }
     box(g, colors.base, [belt, 0.13, 0.57], [0, 0.54, 0]);
-    for (const z of [-0.3, 0.3]) box(g, colors.teal, [belt, 0.13, 0.058], [0, 0.59, z]);
+    for (const z of [-0.3, 0.3]) box(g, colors.panel, [belt, 0.13, 0.058], [0, 0.59, z]);
     const n = Math.max(7, Math.min(40, Math.ceil(belt / 0.19)));
     for (let i = 0; i < n; i++) {
       const roller = cyl(g, colors.steel, [0.075, 0.5, 0.075], [(belt * (i + 0.5)) / n - belt / 2, 0.612, 0]);

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Activity, lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router";
 import { nanoid } from "nanoid";
 import { ArrowLeft, Blocks, ChevronDown, Download, FilePlus2, FolderOpen, Github, LayoutGrid, Package, Upload, Workflow } from "lucide-react";
@@ -14,7 +14,7 @@ import { upsertFactoryLayout, type FactoryLayout } from "@contracts/factory";
 import { installMechanicalBundle, upsertMechanicalAssembly, type MechanicalAssembly } from "@contracts/mechanical-assembly";
 import { upsertTwinSystem, type TwinSystemAssembly } from "@contracts/system-twin";
 import { deviceSourceFromMaterial, type DeviceSourceInput } from "@contracts/twin-extract";
-import { getWorkbenchTargets, publishedStudioFile, readStudioRoute, studioHref, type MotorAxisLocation, type StudioRoute, type StudioTarget } from "@contracts/studio-navigation";
+import { getStudioExample, getWorkbenchTargets, publishedStudioFile, readStudioRoute, studioHref, type MotorAxisLocation, type StudioRoute, type StudioTarget } from "@contracts/studio-navigation";
 import { addInstance, emptyWorkspace, installDeviceDependencies, installPackage, nextInstanceName, parseWorkspace, type TwinWorkspace } from "@contracts/twin-simulation";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -23,7 +23,7 @@ import TwinDeviceLibrary from "@/components/TwinDeviceLibrary";
 import ServoPairImport from "@/components/ServoPairImport";
 import StudioRunArea from "@/components/StudioRunArea";
 import { downloadBlob, downloadFile, downloadJson } from "@/lib/download";
-import { importMaterialRows, prepareProjectResources, WORKBENCH_FILE_ACCEPT, type DeviceDraftPatch, type ImportOverrides, type IncomingWorkbenchModel, type WorkbenchImportOptions } from "@/lib/workbench-import";
+import { importMaterialRows, materialImportWorkspace, prepareProjectResources, WORKBENCH_FILE_ACCEPT, type DeviceDraftPatch, type ImportOverrides, type IncomingWorkbenchModel, type WorkbenchImportOptions } from "@/lib/workbench-import";
 import { ImportStartContext, useWorkbenchImport } from "@/hooks/useWorkbenchImport";
 import { CncProgramImportContext, type CncProgramReceiver } from "@/hooks/useCncProgramImport";
 import WorkbenchImportPreview from "@/components/WorkbenchImportPreview";
@@ -72,6 +72,10 @@ export default function TwinStudio() {
   const [selection, setSelection] = useState<{ driveKey?: string; motorKey?: string; version: number }>({ version: 0 });
   const [generation, setGeneration] = useState(0);
   const [openedProject, setOpenedProject] = useState(0);
+  const [sandboxProject, setSandboxProject] = useState<number>();
+  useLayoutEffect(() => {
+    if (showSandbox) setSandboxProject(openedProject);
+  }, [showSandbox, openedProject]);
   const observedEpoch = useRef(session.epoch);
   const [sourceDraft, setSourceDraft] = useState<{ value: Partial<DeviceSourceInput>; key: number }>();
   const [incomingSource, setIncomingSource] = useState<DeviceDraftPatch>();
@@ -355,7 +359,7 @@ export default function TwinStudio() {
             go({ view: "resources", section: "author" });
             break;
           }
-          const next = mergeImportedMaterials(workspace, rows);
+          const next = mergeImportedMaterials(materialImportWorkspace(workspace, item), rows);
           const added = (next.catalog?.materials.length ?? 0) - (workspace.catalog?.materials.length ?? 0);
           persist(next);
           const message = `已核对 ${rows.length} 条资料，新增 ${added} 条。`;
@@ -476,13 +480,41 @@ export default function TwinStudio() {
     (workspace.assemblies?.length ?? 0) +
     (workspace.factories?.length ?? 0);
 
+  const activeExample = route.view === "workbench" ? getStudioExample(route.exampleId) : undefined;
+  const activeTargetLabel = targets.find((item) => item.id === workbenchTarget)?.name;
+  const contextSummary = activeExample
+    ? `独立试跑 · ${activeExample.name}`
+    : activeTargetLabel
+      ? `活动目标 · ${activeTargetLabel}`
+      : targets.length > 0
+        ? `当前工程 · ${targets.length} 个可运行对象`
+        : resourceCount > 0
+          ? `当前工程 · ${resourceCount} 项资源`
+          : "空白本机工程";
+
   return (
     <ImportStartContext.Provider value={intake.events}><CncProgramImportContext.Provider value={setCncReceiver}><div className={showSandbox ? "flex h-[100dvh] flex-col overflow-hidden bg-background" : "studio-pro min-h-screen bg-background"}>
       {!showSandbox && <header className="studio-masthead sticky top-0 z-20">
-          <div className="studio-brand">
-            <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
-            构元
-            <span className="studio-brand-caption">多求解器工程台</span>
+          <div className="flex min-w-0 items-center gap-3">
+            <Link
+              to={studioHref({ view: "sandbox" })}
+              className="studio-brand rounded-md transition-opacity hover:opacity-90"
+              title="返回机械造物台（本机工程保持不变）"
+            >
+              <img src={`${import.meta.env.BASE_URL}favicon.svg`} alt="" />
+              构元
+              <span className="studio-brand-caption">专业工程台</span>
+            </Link>
+            <span
+              title={contextSummary}
+              className={`hidden max-w-[14rem] truncate rounded-full border px-2.5 py-0.5 text-[11px] font-medium xl:inline-block ${
+                activeExample
+                  ? "border-amber-400/35 bg-amber-400/10 text-amber-200"
+                  : "border-border bg-muted/50 text-muted-foreground"
+              }`}
+            >
+              {contextSummary}
+            </span>
           </div>
           <nav aria-label="工作台主导航" className="studio-stage-nav">
             {destinations.map(({ route: destination, label, icon: Icon }) => {
@@ -509,17 +541,33 @@ export default function TwinStudio() {
               );
             })}
           </nav>
-          <div className="flex items-center">
-            <Button size="sm" variant="ghost" className="gap-1.5 px-2 text-xs max-sm:px-1" asChild>
-              <Link to={studioHref({ view: "sandbox" })} aria-label="返回造物台" title="返回造物台"><Blocks className="size-3.5" /><span className="max-[360px]:sr-only">返回造物台</span></Link>
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-8 gap-1.5 border-primary/35 bg-primary/[0.08] px-2.5 text-xs hover:bg-primary/15 max-sm:px-2"
+              asChild
+            >
+              <Link
+                to={studioHref({ view: "sandbox" })}
+                aria-label="返回造物台"
+                title="返回当前工程的造物台草稿"
+              >
+                <Blocks className="size-3.5 shrink-0 text-primary" />
+                <span className="max-[420px]:hidden">返回造物台</span>
+                <span className="hidden max-[420px]:inline">造物台</span>
+              </Link>
             </Button>
-            {!browsingResources && <Button size="sm" variant="outline" aria-label="导入文件" title="导入文件" className="gap-1.5 px-2.5 text-xs max-sm:hidden" onClick={() => importInput.current?.click()}><Upload className="size-3.5" />导入文件</Button>}
+            {!browsingResources && <Button size="sm" variant="outline" aria-label="导入文件" title="导入模型、工程或 BOM 文件" className="h-8 gap-1.5 px-2.5 text-xs max-md:hidden" onClick={() => importInput.current?.click()}><Upload className="size-3.5" />导入</Button>}
             <DropdownMenu>
-              <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-8 gap-1 px-2.5 text-xs"><FolderOpen className="size-3.5" />工程文件<ChevronDown className="size-3.5" /></Button></DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuLabel>{session.warning ? "当前会话的工程" : "当前工程 · 本机保存"}</DropdownMenuLabel>
+              <DropdownMenuTrigger asChild><Button size="sm" variant="outline" className="h-8 gap-1 px-2 text-xs sm:px-2.5"><FolderOpen className="size-3.5" /><span className="max-sm:hidden">工程文件</span><ChevronDown className="size-3.5 opacity-70" /></Button></DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-56">
+                <DropdownMenuLabel className="space-y-0.5">
+                  <div>{session.warning ? "当前会话的工程" : "当前工程 · 本机保存"}</div>
+                  <div className="truncate text-[11px] font-normal text-muted-foreground">{contextSummary}</div>
+                </DropdownMenuLabel>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => importInput.current?.click()}><Upload />导入工程文件</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => importInput.current?.click()}><Upload />导入工程或模型文件</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void exportWorkspace().catch(error => setNotice(error instanceof Error ? error.message : "工程导出失败。"))}><Download />{workspace.catalog?.models.length ? "导出完整工程 ZIP" : "导出工程 JSON"}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => run(() => open(emptyWorkspace(), "空白工程", "已新建空白工程。"))}><FilePlus2 />新建空白工程</DropdownMenuItem>
               </DropdownMenuContent>
@@ -535,15 +583,18 @@ export default function TwinStudio() {
           </div>
       </header>}
       <main className={showSandbox ? "page-enter flex min-h-0 flex-1 flex-col overflow-hidden" : "page-enter mx-auto max-w-[1488px] space-y-4 px-4 pb-10 pt-6 sm:px-6"}>
-        {showSandbox && (
-          <Suspense fallback={<p role="status" className="studio-loading">正在加载机械造物台…</p>}>
-            <SandboxBuilderStudio
-              workspace={workspace}
-              initialChallengeId={route.view === "sandbox" ? route.level : undefined}
-              onSaveWorkspace={save}
-              onNavigate={go}
-            />
-          </Suspense>
+        {(showSandbox || sandboxProject === openedProject) && (
+          <Activity key={openedProject} mode={showSandbox ? "visible" : "hidden"}>
+            <Suspense fallback={<p role="status" className="studio-loading">正在加载机械造物台…</p>}>
+              <SandboxBuilderStudio
+                workspace={workspace}
+                initialChallengeId={route.view === "sandbox" ? route.level : undefined}
+                onSaveWorkspace={save}
+                onPreviewBom={(csv, name, bomPackages) => importText(csv, name, { hint: "bom", source: name, bomPackages })}
+                onNavigate={go}
+              />
+            </Suspense>
+          </Activity>
         )}
         {session.warning && <div role="alert" className="mt-4 rounded-md border border-amber-400/30 bg-amber-400/5 px-4 py-3 text-sm text-amber-200">
           {session.warning}

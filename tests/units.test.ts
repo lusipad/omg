@@ -17,6 +17,9 @@ describe("物理量纲与单位换算", () => {
     expect(convertUnit(2.4, "A (rms)", "A")).toBe(2.4);
     expect(convertUnit(27.6, "kN", "N")).toBe(27600);
     expect(convertUnit(5, "mm/rev", "m/rev")).toBe(0.005);
+    expect(convertUnit(45000, "mm³", "cm3")).toBe(45);
+    expect(convertUnit(1, "m3", "mm^3")).toBe(1e9);
+    expect(areUnitsCompatible("mm3", "mm")).toBe(false);
     expect(convertUnit(4, "mH", "H")).toBe(0.004);
     expect(convertUnit(600, "mm/min", "mm/s")).toBeCloseTo(10, 12);
     expect(convertUnit(180, "deg", "rad")).toBeCloseTo(Math.PI, 12);

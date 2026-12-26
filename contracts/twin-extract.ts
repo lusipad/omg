@@ -68,7 +68,7 @@ export function deviceSourceFromMaterial(row: MaterialRow, filename?: string): D
   const defaultTitle = filename?.replace(/\.[^./\\]+$/, "").trim();
   return {
     manufacturer: row.manufacturer ?? metadata.manufacturer ?? "", model: row.model ?? metadata.model ?? "",
-    revision: metadata.revision ?? "", text,
+    revision: row.revision ?? metadata.revision ?? "", text,
     title: knownGuide && row.name === defaultTitle ? inovanceSource.title : row.name,
     url: url || (knownGuide ? inovanceSource.url : ""), locator: (!url && origin) || metadata.locator || "",
   };

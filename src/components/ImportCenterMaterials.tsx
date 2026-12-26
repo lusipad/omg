@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type DragEvent } from "react";
 import { FileText, Play, Upload } from "lucide-react";
 import { parseImportCatalog, type MaterialRow, type ModelRef } from "@contracts/import-catalog";
 import { packageKey, type DevicePackage } from "@contracts/twin-device";
@@ -21,6 +21,7 @@ export type MaterialIntakeProps = {
 export function MaterialIntake({ onImportFiles, onImportText, inline = false }: MaterialIntakeProps) {
   const [kind, setKind] = useState<"bom" | "manual">("bom");
   const [draft, setDraft] = useState({ name: "", source: "", content: "" });
+  const [isDragging, setIsDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const revision = useRef(0);
   const options: WorkbenchImportOptions = { hint: kind, source: draft.source.trim() || undefined, title: kind === "manual" ? draft.name.trim() || undefined : undefined };
@@ -36,8 +37,20 @@ export function MaterialIntake({ onImportFiles, onImportText, inline = false }: 
       setDraft({ name: "", source: "", content: "" });
     });
   }
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragging(false);
+    const file = event.dataTransfer.files?.[0];
+    if (file) onImportFiles([file], options);
+  }
   const body = (
-    <div className={inline ? "space-y-3" : "mt-3 space-y-3"}>
+    <div
+      className={`${inline ? "space-y-3" : "mt-3 space-y-3"} rounded-xl border border-dashed p-3.5 transition-colors ${isDragging ? "border-primary bg-primary/10" : "border-border/70 bg-background/30"}`}
+      onDragOver={(event) => { event.preventDefault(); setIsDragging(true); }}
+      onDragLeave={() => setIsDragging(false)}
+      onDrop={handleDrop}
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5" aria-label="资料用途">
           {(["bom", "manual"] as const).map((mode) => (
@@ -47,7 +60,7 @@ export function MaterialIntake({ onImportFiles, onImportText, inline = false }: 
             </Button>
           ))}
         </div>
-        <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}><Upload />选择资料文件</Button>
+        <Button variant="outline" size="sm" onClick={() => fileInput.current?.click()}><Upload />{isDragging ? "松开导入资料" : "选择或拖入资料文件"}</Button>
       </div>
       <p className="text-xs leading-5 text-muted-foreground">{kind === "bom" ? "物料表需要名称和数量列，可附单位、制造商、型号及来源。" : IS_PAGES
         ? "可导入 TXT、Markdown，或粘贴 PDF 的相关章节。原文随资料记录保存。"
@@ -131,7 +144,7 @@ export default function MaterialDetails({ workspace, row, onChange, onOpenDevice
   return <Dialog open onOpenChange={(open) => { if (!open) { onClose(); setError(""); } }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-[680px]">
         <DialogHeader><DialogTitle className="break-words">{row.name}</DialogTitle>
-          <DialogDescription>{row.quantity} {row.unit} · {row.manufacturer && `${row.manufacturer} · `}{row.model && `${row.model} · `}{row.binding ? "已绑定模型" : hasFeedParameters ? "直线轴装配参数" : "待建模"}</DialogDescription>
+          <DialogDescription>{row.quantity} {row.unit} · {row.manufacturer && `${row.manufacturer} · `}{row.model && `${row.model} · `}{row.revision && `修订 ${row.revision} · `}{row.binding ? "已绑定模型" : hasFeedParameters ? "直线轴装配参数" : "待建模"}</DialogDescription>
         </DialogHeader>
         {row.leadMmPerRev !== undefined && <div className="text-sm"><span className="field-label">BOM 丝杠导程</span>{row.leadMmPerRev} mm/rev</div>}
         {row.massKg !== undefined && <div className="text-sm"><span className="field-label">BOM 单件移动质量</span>{row.massKg} kg</div>}

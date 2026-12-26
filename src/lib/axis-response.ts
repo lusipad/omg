@@ -10,7 +10,17 @@ export type Metric = keyof typeof metrics;
 export type AxisSample = { timeMs: number; position: number; velocity: number; torque?: number; force?: number; angle?: number; speed?: number };
 export const formatAxisValue = (value: number) => String(Number(value.toPrecision(6)));
 
+export function formatSignedAxisDelta(delta: number, unit: string): string {
+  if (!Number.isFinite(delta)) return "—";
+  if (Math.abs(delta) < 1e-9) return `0 ${unit}`;
+  const sign = delta > 0 ? "+" : "−";
+  const abs = Math.abs(delta);
+  const formatted = abs < 0.001 && abs > 0 ? abs.toExponential(2) : formatAxisValue(abs);
+  return `${sign}${formatted} ${unit}`;
+}
+
 export function nearestSample(samples: readonly { timeMs: number }[], timeMs: number) {
+  if (!samples.length) return 0;
   let low = 0, high = samples.length - 1;
   while (low < high) {
     const mid = Math.floor((low + high) / 2);
@@ -18,4 +28,20 @@ export function nearestSample(samples: readonly { timeMs: number }[], timeMs: nu
     else high = mid;
   }
   return low > 0 && timeMs - samples[low - 1].timeMs < samples[low].timeMs - timeMs ? low - 1 : low;
+}
+
+export function alignAxisSample(samples: readonly AxisSample[], timeMs: number): {
+  aligned: boolean;
+  outOfRange: boolean;
+  endMs: number;
+  sample: AxisSample | null;
+} {
+  if (!samples.length) return { aligned: false, outOfRange: true, endMs: 0, sample: null };
+  const startMs = samples[0].timeMs;
+  const endMs = samples[samples.length - 1].timeMs;
+  if (timeMs < startMs - 0.5 || timeMs > endMs + 0.5) {
+    return { aligned: false, outOfRange: true, endMs, sample: null };
+  }
+  const idx = nearestSample(samples, timeMs);
+  return { aligned: true, outOfRange: false, endMs, sample: samples[idx] ?? null };
 }

@@ -16,7 +16,7 @@ type Props = {
   onSelect: (id: string) => void;
 };
 const lampColors = {
-  idle: 0x7b9594,
+  idle: 0x9ca9bc,
   reserved: 0xe9b866,
   processing: 0x65e3ad,
   empty: 0x85aed1,
@@ -85,7 +85,7 @@ function createScene(
   onSelect: (id: string) => void
 ) {
   const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x172422);
+  scene.background = new THREE.Color(0x11151d);
   renderer.setPixelRatio(Math.min(1.7, window.devicePixelRatio || 1));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -104,8 +104,8 @@ function createScene(
   controls.maxZoom = 7;
   const shapes = factoryMeshes();
   const { unit, xy, halfX, halfY } = map;
-  scene.add(new THREE.HemisphereLight(0xf2f8ee, 0x647e77, 1.62));
-  const key = new THREE.DirectionalLight(0xffefd8, 2.15);
+  scene.add(new THREE.HemisphereLight(0xf1f5ff, 0x7889a7, 1.79));
+  const key = new THREE.DirectionalLight(0xfff4e2, 2.35);
   key.position.set(-6, 11, 7);
   key.castShadow = true;
   key.shadow.mapSize.set(1024, 1024);
@@ -113,19 +113,19 @@ function createScene(
   key.shadow.camera.updateProjectionMatrix();
   key.shadow.normalBias = 0.012;
   key.shadow.bias = -0.00025;
-  const rim = new THREE.DirectionalLight(0xafdcf0, 0.96);
+  const rim = new THREE.DirectionalLight(0xb3d3ff, 1.44);
   rim.position.set(4, 5, -9);
   scene.add(key, rim);
-  shapes.box(scene, 0x314541, [2 * halfX, 0.12, 2 * halfY], [0, -0.1, 0]);
-  shapes.box(scene, 0x2b3c38, [2 * halfX, 0.032, 2 * halfY], [0, -0.025, 0]);
+  shapes.box(scene, 0x414d60, [2 * halfX, 0.12, 2 * halfY], [0, -0.1, 0]);
+  shapes.box(scene, 0x252e3c, [2 * halfX, 0.032, 2 * halfY], [0, -0.025, 0]);
   const linePoints: number[] = [];
   for (let x = Math.ceil(-halfX); x <= halfX; x++) linePoints.push(x, 0.003, -halfY, x, 0.003, halfY);
   for (let z = Math.ceil(-halfY); z <= halfY; z++) linePoints.push(-halfX, 0.003, z, halfX, 0.003, z);
   const gridGeometry = new THREE.BufferGeometry().setAttribute("position", new THREE.Float32BufferAttribute(linePoints, 3));
-  const gridMaterial = new THREE.LineBasicMaterial({ color: 0x43564d, transparent: true, opacity: 0.62 });
+  const gridMaterial = new THREE.LineBasicMaterial({ color: 0x556477, transparent: true, opacity: 0.62 });
   scene.add(new THREE.LineSegments(gridGeometry, gridMaterial));
   const dashMaterial = new THREE.LineDashedMaterial({
-    color: 0x83aa94,
+    color: 0x7fabe1,
     dashSize: 0.18,
     gapSize: 0.12,
     opacity: 0.74,
@@ -142,7 +142,7 @@ function createScene(
     scene.add(path);
   });
   const ringGeo = new THREE.RingGeometry(1.02, 1.065, 60),
-    ringMat = new THREE.MeshBasicMaterial({ color: 0x69e5b2, side: THREE.DoubleSide });
+    ringMat = new THREE.MeshBasicMaterial({ color: 0xff7636, side: THREE.DoubleSide });
   const ring = new THREE.Mesh(ringGeo, ringMat);
   ring.rotation.x = -Math.PI / 2;
   ring.scale.setScalar(unit);
@@ -163,23 +163,25 @@ function createScene(
     scene.add(model.body);
     if (dockOffset) {
       for (const side of [-1, 1])
-        shapes.box(scene, 0x9b9e79, [0.045 * unit, 0.012, 0.42 * unit], [x + side * 0.48 * unit, 0.018, -y]);
+        shapes.box(scene, 0xb4bbca, [0.045 * unit, 0.012, 0.42 * unit], [x + side * 0.48 * unit, 0.018, -y]);
     }
     const label = document.createElement("button");
     label.type = "button";
     const dot = document.createElement("i");
     dot.className = "mr-1 inline-block size-1.5 rounded-full align-middle";
     dot.setAttribute("aria-hidden", "true");
-    label.append(dot, document.createTextNode(resource.name));
+    const queueBadge = document.createElement("span");
+    queueBadge.className = "ml-1 hidden rounded bg-amber-500/25 px-1 text-[10px] font-semibold text-amber-200";
+    label.append(dot, document.createTextNode(resource.name), queueBadge);
     label.title = resource.name;
     label.setAttribute("aria-label", "查看设备 " + resource.name);
     label.className =
-      "absolute left-0 top-0 max-w-[8rem] truncate rounded border border-[#6d8278]/50 bg-[#14221f]/90 px-1.5 py-0.5 text-[10px] leading-tight text-[#d4e2d9] hover:border-primary focus-visible:z-10";
+      "absolute left-0 top-0 max-w-[10.5rem] truncate rounded border border-[#8798af]/50 bg-[#11161f]/90 px-1.5 py-0.5 text-[11px] leading-tight text-[#e8effa] hover:border-primary focus-visible:z-10";
     label.style.transformOrigin = "0 0";
     label.onclick = () => onSelect(resource.id);
     host.appendChild(label);
     labels.push(label);
-    return { ...model, resource, label, dot, dockOffset };
+    return { ...model, resource, label, dot, queueBadge, dockOffset };
   });
   const markers = result.jobs.map(job => {
     const group = new THREE.Group();
@@ -204,19 +206,19 @@ function createScene(
       anchor.set(body.position.x, body.position.y + unit * height, body.position.z).project(camera);
       const x = ((anchor.x + 1) * w) / 2,
         y = ((1 - anchor.y) * h) / 2;
-      const half = Math.min(65, 9 + resource.name.length * 5),
+      const half = Math.min(65, 11 + resource.name.length * 5.5),
         active = resource.id === selected;
       const visible =
         x > half &&
         x < w - half &&
         y > 18 &&
         y < h &&
-        (active || !occupied.some(p => Math.abs(p.x - x) < half + p.half + 2 && Math.abs(p.y - y) < 18));
+        (active || !occupied.some(p => Math.abs(p.x - x) < half + p.half + 2 && Math.abs(p.y - y) < 21));
       label.style.visibility = visible ? "visible" : "hidden";
       if (visible) {
         occupied.push({ x, y, half });
         label.style.transform = `translate(${x}px,${y}px) translate(-50%, -100%)`;
-        label.style.borderColor = active ? "#63dab0" : "";
+        label.style.borderColor = active ? "#ff7636" : "";
         label.setAttribute("aria-pressed", String(active));
       }
     }
@@ -271,7 +273,13 @@ function createScene(
   }
   function paint(next: PlantFrame, id: string) {
     selected = id;
-    for (const { resource, body, beacon, label, dot } of symbols) {
+    const waitingByStation = new Map<string, number>();
+    for (const part of next.parts) {
+      if (part.phase === "waiting" && part.operation?.stationId) {
+        waitingByStation.set(part.operation.stationId, (waitingByStation.get(part.operation.stationId) ?? 0) + 1);
+      }
+    }
+    for (const { resource, body, beacon, label, dot, queueBadge } of symbols) {
       const pose = next.equipment.get(resource.id)!;
       if (resource.role === "mobile") {
         const [x, y] = xy(pose.point);
@@ -280,7 +288,15 @@ function createScene(
       }
       beacon.material = shapes.material(lampColors[pose.phase]);
       dot.style.backgroundColor = lampCss(pose.phase);
-      label.title = resource.name + " · " + equipmentPhases[pose.phase];
+      const qCount = waitingByStation.get(resource.id) ?? 0;
+      if (qCount > 0) {
+        queueBadge.textContent = `等${qCount}`;
+        queueBadge.classList.remove("hidden");
+      } else {
+        queueBadge.textContent = "";
+        queueBadge.classList.add("hidden");
+      }
+      label.title = resource.name + " · " + equipmentPhases[pose.phase] + (qCount > 0 ? ` · ${qCount} 件排队等待` : "");
       if (resource.id === id) ring.position.set(body.position.x, 0.03, body.position.z);
     }
     ring.visible = next.equipment.has(id);
@@ -392,6 +408,12 @@ function Plan({ result, frame, selectedId, onSelect, map }: Omit<Props, "layout"
     return [width / 2 + x * scale, height / 2 - y * scale];
   };
   const compact = width < 510;
+  const waitingByStation = new Map<string, number>();
+  for (const part of frame.parts) {
+    if (part.phase === "waiting" && part.operation?.stationId) {
+      waitingByStation.set(part.operation.stationId, (waitingByStation.get(part.operation.stationId) ?? 0) + 1);
+    }
+  }
   const stations = result.resources.map(r => {
     const pose = frame.equipment.get(r.id)!;
     const [x, dockY] = p(pose.point);
@@ -429,11 +451,11 @@ function Plan({ result, frame, selectedId, onSelect, map }: Omit<Props, "layout"
       viewBox={`0 0 ${width} ${height}`}
       role="group"
       aria-label="工厂俯视布局"
-      className="block h-full w-full bg-[#172422]"
+      className="block h-full w-full bg-[#11151d]"
     >
       <defs>
         <pattern id={pattern} width="24" height="24" patternUnits="userSpaceOnUse">
-          <path d="M24 0H0V24" fill="none" stroke="#304339" strokeWidth=".8" />
+          <path d="M24 0H0V24" fill="none" stroke="#364357" strokeWidth=".8" />
         </pattern>
       </defs>
       <rect width={width} height={height} fill={`url(#${pattern})`} />
@@ -447,7 +469,7 @@ function Plan({ result, frame, selectedId, onSelect, map }: Omit<Props, "layout"
             y1={y}
             x2={u}
             y2={v}
-            stroke={r.belt ? "#6b9693" : "#769181"}
+            stroke={r.belt ? "#89b7e0" : "#8e9fb9"}
             strokeWidth={r.belt ? 5 : 1.8}
             strokeDasharray={r.belt ? undefined : "5 4"}
           />
@@ -475,34 +497,42 @@ function Plan({ result, frame, selectedId, onSelect, map }: Omit<Props, "layout"
               {r.name} · {roleNames[r.role]} · {equipmentPhases[pose.phase]}
             </title>
             <rect x={x - Math.max(size, 14)} y={y - 14} width={Math.max(size, 14) * 2} height="28" fill="transparent" />
-            {y !== dockY && <path d={`M${x} ${y} V${dockY}`} stroke="#9b9e79" strokeWidth="2" />}
-            {r.id === selectedId && <circle cx={x} cy={y} r={size + 6} fill="none" stroke="#62dfb0" strokeWidth="2" />}
+            {y !== dockY && <path d={`M${x} ${y} V${dockY}`} stroke="#c1c7d3" strokeWidth="2" />}
+            {r.id === selectedId && <circle cx={x} cy={y} r={size + 6} fill="none" stroke="#ff7636" strokeWidth="2" />}
             <rect
               x={x - size}
               y={y - size * 0.65}
               width={size * 2}
               height={size * 1.3}
               rx={r.role === "handle" ? 10 : 3}
-              stroke="#acbeb1"
+              stroke="#c0c9d6"
               fill={
-                r.role === "machine" ? "#426e72" : r.role === "mobile" ? "#ae8a49" : r.role === "handle" ? "#ac7349" : "#526b69"
+                r.role === "machine" ? "#426188" : r.role === "mobile" ? "#ae8a49" : r.role === "handle" ? "#ac7349" : "#48576b"
               }
             />
             {r.role === "conveyor" ? (
-              [-8, -4, 0, 4, 8].map(d => <path key={d} d={`M${x + d} ${y - 7}v14`} stroke="#b3c4bd" />)
+              [-8, -4, 0, 4, 8].map(d => <path key={d} d={`M${x + d} ${y - 7}v14`} stroke="#a6b5c9" />)
             ) : (
-              <rect x={x - size * 0.58} y={y - size * 0.32} width={size * 1.16} height={size * 0.6} rx="2" fill="#273f41" />
+              <rect x={x - size * 0.58} y={y - size * 0.32} width={size * 1.16} height={size * 0.6} rx="2" fill="#1e2b3e" />
             )}
             <circle cx={x + size - 1} cy={y - size * 0.65} r="3.8" fill={lampCss(pose.phase)} />
+            {(waitingByStation.get(r.id) ?? 0) > 0 && (
+              <g pointerEvents="none">
+                <rect x={x - size - 2} y={y - size * 0.65 - 11} width="26" height="13" rx="3" fill="#b45309" stroke="#fcd34d" strokeWidth="0.9" />
+                <text x={x - size + 11} y={y - size * 0.65 - 4.5} textAnchor="middle" dominantBaseline="central" fill="#fef3c7" fontSize="9" fontWeight="600">
+                  等{waitingByStation.get(r.id)}
+                </text>
+              </g>
+            )}
             {label && (
               <text
                 x={label.x}
                 y={label.y}
                 textAnchor="middle"
                 dominantBaseline="central"
-                fill="#dfebe4"
+                fill="#ecf1fa"
                 fontSize={font}
-                stroke="#172422"
+                stroke="#11151d"
                 strokeWidth="3"
                 paintOrder="stroke"
               >
@@ -516,7 +546,7 @@ function Plan({ result, frame, selectedId, onSelect, map }: Omit<Props, "layout"
         .filter(s => s.point && s.phase !== "completed")
         .map(s => {
           const [x, y] = p(s.point!);
-          return <circle key={s.id} cx={x} cy={y} r="3.3" fill="#ffa770" stroke="#23332b" pointerEvents="none" />;
+          return <circle key={s.id} cx={x} cy={y} r="3.3" fill="#ffa770" stroke="#222c37" pointerEvents="none" />;
         })}
     </svg>
   );
@@ -557,8 +587,8 @@ export default function FactoryScene({ layout, result, frame, selectedId, onSele
     view.current?.paint(frame, selectedId);
   }, [frame, selectedId, plan, map]);
   return (
-    <figure className="min-w-0 overflow-hidden rounded-md border border-[#435449] bg-[#172422]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#3d4e44] px-3 py-2">
+    <figure className="min-w-0 bg-[#11151d]">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-3 py-2">
         <figcaption className="text-sm font-medium">厂区布局</figcaption>
         <div className="flex items-center gap-1" aria-label="厂区视图">
           <Button
@@ -584,20 +614,20 @@ export default function FactoryScene({ layout, result, frame, selectedId, onSele
           )}
         </div>
       </div>
-      <div className="relative h-[275px] w-full sm:h-[360px] lg:h-[420px]">
+      <div className="relative h-[clamp(210px,60vw,320px)] w-full sm:h-[365px] lg:h-[clamp(340px,46vh,570px)]">
         {plan ? (
           <Plan {...{ result, frame, selectedId, onSelect, map }} />
         ) : (
           <div ref={mount} className="relative h-full w-full overflow-hidden" />
         )}
       </div>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-[#3d4e44] bg-background/45 px-3 py-2 text-[11px] text-muted-foreground">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-border bg-background/45 px-3 py-2 text-[11px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
           <i className="size-2 rounded-sm bg-[#f6a86c]" />
           工件
         </span>
         <span className="inline-flex items-center gap-1.5">
-          <i className="w-4 border-t border-dashed border-[#83aa94]" />
+          <i className="w-4 border-t border-dashed border-[#7fabe1]" />
           物流路径
         </span>
         <span>设备坐标指向工位交接点</span>

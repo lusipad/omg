@@ -5,8 +5,10 @@ import {
   buildComposableMiloMillTemplate,
   type ArticulatedSolveResult,
 } from "./articulated-kinematics";
+import { bomCsvField, deviceCompositionClosure } from "./device-composition";
 import { hasFeedRole, hasServoRole } from "./device-model-binding";
 import { isEnergyBlockId, SANDBOX_ENERGY_BLOCKS } from "./energy-ports";
+import { measureMachinedPart } from "./machining-spec";
 import {
   parseMechanicalAssembly,
   upsertMechanicalAssembly,
@@ -588,8 +590,9 @@ export const REAL_VENDOR_BOM_PRESETS: readonly RealVendorBomPreset[] = [
 
 const Q_ID: [number, number, number, number] = [1, 0, 0, 0];
 
-function pickUniqueRevision(existing: readonly DevicePackage[], candidate: DevicePackage): DevicePackage {
-  const byKey = new Map(existing.map((p) => [packageKey(p), p]));
+export function pickUniqueRevision(existing: readonly DevicePackage[], candidate: DevicePackage, project: readonly DevicePackage[] = []): DevicePackage {
+  // 生成本地修订时同时避开其他作品的版本，不把无关设备装进草稿。
+  const byKey = new Map([...project, ...existing].map((p) => [packageKey(p), p]));
   const first = byKey.get(packageKey(candidate));
   if (!first) return candidate;
   if (JSON.stringify(first) === JSON.stringify(candidate)) return first;
@@ -599,7 +602,7 @@ function pickUniqueRevision(existing: readonly DevicePackage[], candidate: Devic
     if (!hit) return bumped;
     if (JSON.stringify(hit) === JSON.stringify(bumped)) return hit;
   }
-  return candidate;
+  throw new Error(`无法为 ${candidate.model} 分配新修订，请更换型号或修订号。`);
 }
 
 export function matingInputAndExplode(
@@ -667,6 +670,7 @@ export function placeRootBlockInSandbox(
   ws: TwinWorkspace,
   assembly: MechanicalAssembly,
   blockId: string,
+  projectPackages?: readonly DevicePackage[],
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly; addedNodeId: string } {
   const block = SANDBOX_BLOCKS.find((b) => b.id === blockId);
   if (!block) throw new Error(`找不到积木定义：${blockId}`);
@@ -682,7 +686,7 @@ export function placeRootBlockInSandbox(
     extraOutputs: block.extraOutputs,
     behavior: block.behavior,
   });
-  const installedPkg = pickUniqueRevision(ws.packages, candidate);
+  const installedPkg = pickUniqueRevision(ws.packages, candidate, projectPackages);
   let nextWs = ws.packages.some((p) => packageKey(p) === packageKey(installedPkg))
     ? parseWorkspace(ws)
     : installPackage(ws, installedPkg);
@@ -728,6 +732,7 @@ export function attachCustomPackageToSandbox(
   rawPkg: DevicePackage,
   parentNodeId?: string,
   parentMountId?: string,
+  projectPackages?: readonly DevicePackage[],
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly; addedNodeId: string } {
   const hasRoot = assembly.nodes.length > 0;
   let targetParentId = parentNodeId;
@@ -752,7 +757,7 @@ export function attachCustomPackageToSandbox(
     });
   }
 
-  const installedPkg = pickUniqueRevision(ws.packages, pkgCandidate);
+  const installedPkg = pickUniqueRevision(ws.packages, pkgCandidate, projectPackages);
   let nextWs = ws.packages.some((p) => packageKey(p) === packageKey(installedPkg))
     ? parseWorkspace(ws)
     : installPackage(ws, installedPkg);
@@ -769,7 +774,7 @@ export function attachCustomPackageToSandbox(
 
   const nextNode: MechanicalAssembly["nodes"][number] = {
     id: addedNodeId,
-    label: installedPkg.model,
+    label: installedPkg.machined ? installedPkg.model.slice(0, 120) : installedPkg.model,
     packageKey: packageKey(installedPkg),
     parent: hasRoot && targetParentId && targetMountId ? { node: targetParentId, mount: targetMountId } : null,
     explodeStep: (parentNode?.explodeStep ?? -1) + 1,
@@ -802,6 +807,7 @@ export function snapBlockOntoAssembly(
   blockId: string,
   parentNodeId: string,
   parentMountId: string,
+  projectPackages?: readonly DevicePackage[],
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly; addedNodeId: string } {
   const block = SANDBOX_BLOCKS.find((b) => b.id === blockId);
   if (!block) throw new Error(`找不到积木定义：${blockId}`);
@@ -826,7 +832,7 @@ export function snapBlockOntoAssembly(
     behavior: block.behavior,
   });
 
-  const installedPkg = pickUniqueRevision(ws.packages, newPkgCandidate);
+  const installedPkg = pickUniqueRevision(ws.packages, newPkgCandidate, projectPackages);
   let nextWs = ws.packages.some((p) => packageKey(p) === packageKey(installedPkg))
     ? parseWorkspace(ws)
     : installPackage(ws, installedPkg);
@@ -968,6 +974,7 @@ export function updateSandboxNode(
     thrusterMaxForceN?: number | null;
     vendorPresetId?: string;
   },
+  projectPackages?: readonly DevicePackage[],
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly } {
   const node = assembly.nodes.find((n) => n.id === nodeId);
   if (!node) throw new Error(`找不到要调整的积木：${nodeId}`);
@@ -975,6 +982,7 @@ export function updateSandboxNode(
   if (!oldPkg || oldPkg.mechanics?.kind !== "part") {
     throw new Error(`积木“${nodeId}”缺少可编辑的部件定义。`);
   }
+  if (oldPkg.machined) throw new Error("加工成品的形状和净质量由切削记录确定，请重新加工后更换修订。");
 
   let nextSpec: PrimitivePartSpec | undefined = oldPkg.primitive ? { ...oldPkg.primitive } : undefined;
   let nextInput: MechanicalFrame = { ...oldPkg.mechanics.input };
@@ -1080,6 +1088,7 @@ export function updateSandboxNode(
     });
     rebuilt = parseDevicePackage({
       ...built,
+      ...(!patch.vendorPresetId && oldPkg.composition ? { composition: oldPkg.composition } : {}),
       ...(parameters ? { parameters } : oldPkg.parameters ? { parameters: oldPkg.parameters } : {}),
       ...(modelBindings ? { modelBindings } : oldPkg.modelBindings ? { modelBindings: oldPkg.modelBindings } : {}),
     });
@@ -1094,8 +1103,9 @@ export function updateSandboxNode(
     });
   }
 
-  const finalPkg = pickUniqueRevision(ws.packages, rebuilt);
-  let nextWs = ws.packages.some((p) => packageKey(p) === packageKey(finalPkg))
+  const finalPkg = pickUniqueRevision(ws.packages, rebuilt, projectPackages);
+  const finalKey = packageKey(finalPkg);
+  let nextWs = ws.packages.some((p) => packageKey(p) === finalKey)
     ? parseWorkspace(ws)
     : installPackage(ws, finalPkg);
 
@@ -1116,9 +1126,9 @@ export function updateSandboxNode(
           : n.thruster;
     return {
       id: n.id,
-      packageKey: packageKey(finalPkg),
+      packageKey: finalKey,
       parent: n.parent,
-      ...(n.materialId ? { materialId: n.materialId } : {}),
+      ...(n.materialId && n.packageKey === finalKey ? { materialId: n.materialId } : {}),
       ...(patch.label?.trim() ? { label: patch.label.trim() } : patch.vendorPresetId ? { label: model } : n.label ? { label: n.label } : {}),
       ...(n.explodeStep !== undefined ? { explodeStep: n.explodeStep } : {}),
       ...(n.explodeVectorMm ? { explodeVectorMm: n.explodeVectorMm } : {}),
@@ -1817,7 +1827,9 @@ export interface SandboxBomRow {
   readonly packageKey: string;
   readonly manufacturer: string;
   readonly model: string;
+  readonly revision: string;
   readonly shapeLabel: string;
+  readonly netMassKg?: number;
   readonly dimensionsText: string;
   readonly quantity: number;
   readonly nodeIds: readonly string[];
@@ -1839,7 +1851,8 @@ export function extractSandboxBomSummary(ws: TwinWorkspace, assembly: Mechanical
   for (const [pk, entry] of grouped) {
     const pkg = entry.pkg;
     const spec = pkg?.primitive;
-    const shapeLabel = spec ? PRIMITIVE_SHAPE_LABELS[spec.shape].label : "定制机械件";
+    const cut = pkg?.machined && measureMachinedPart(pkg.machined);
+    const shapeLabel = cut ? `${cut.stock.material.name} CNC 加工件` : spec ? PRIMITIVE_SHAPE_LABELS[spec.shape].label : "定制机械件";
     const dims = spec ? primitiveBoundingBoxMm(spec).map((d) => Number(d.toFixed(1))).join("×") + " mm" : "按接口定义";
     const hasRealBehavior = Boolean(pkg?.modelBindings?.length || pkg?.servo || pkg?.feed);
     const suggestedPresetCategory: RealVendorBomPreset["category"] | undefined =
@@ -1852,7 +1865,9 @@ export function extractSandboxBomSummary(ws: TwinWorkspace, assembly: Mechanical
       packageKey: pk,
       manufacturer: pkg?.manufacturer ?? "未知",
       model: pkg?.model ?? pk,
+      revision: pkg?.revision ?? "",
       shapeLabel,
+      ...(cut && { netMassKg: cut.massKg }),
       dimensionsText: dims,
       quantity: entry.nodeIds.length,
       nodeIds: entry.nodeIds,
@@ -1863,21 +1878,17 @@ export function extractSandboxBomSummary(ws: TwinWorkspace, assembly: Mechanical
   return rows;
 }
 
-export function sandboxBomToCsv(rows: readonly SandboxBomRow[]): string {
-  const esc = (s: string) => (/[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s);
-  const header = "品牌,型号,类别,包络尺寸,数量,节点实例,Modelica物理绑定";
+export function sandboxBomToCsv(rows: readonly SandboxBomRow[], target: "download" | "preview" = "download"): string {
+  const includeMass = rows.some(row => row.netMassKg !== undefined);
+  const header = "品牌,型号,类别,包络尺寸,数量,节点实例,模型绑定,名称,单位,设备修订" + (includeMass ? ",单件净重(g)" : "");
   const body = rows.map((r) =>
     [
-      esc(r.manufacturer),
-      esc(r.model),
-      esc(r.shapeLabel),
-      esc(r.dimensionsText),
-      String(r.quantity),
-      esc(r.nodeIds.join(" / ")),
-      r.hasRealBehavior ? "已绑定可执行模型" : "纯结构基本件",
-    ].join(","),
+      r.manufacturer, r.model, r.shapeLabel, r.dimensionsText, String(r.quantity), r.nodeIds.join(" / "),
+      r.hasRealBehavior ? "已绑定" : "未绑定", r.model, "件", r.revision,
+      ...(includeMass ? [r.netMassKg === undefined ? "" : (r.netMassKg * 1000).toFixed(6)] : []),
+    ].map(value => bomCsvField(value, target)).join(","),
   );
-  return [header, ...body].join("\n");
+  return [header, ...body].join("\r\n");
 }
 
 /**
@@ -2000,7 +2011,8 @@ export function convertSandboxToSystemTwin(
   if (slideEnvelopes.length === 0) {
     const targetMm = 100;
     const triggerMm = 92;
-    const fallbackMassKg = Math.max(0.5, Number(analysis.totalMassKg.toFixed(3)) || 6.5);
+    const fallbackMassKg = analysis.machinedNodePaths?.length ? analysis.totalMassKg
+      : Math.max(0.5, Number(analysis.totalMassKg.toFixed(3)) || 6.5);
     const system: TwinSystemAssembly = {
       schemaVersion: 1,
       kind: "system-twin-assembly",
@@ -2100,7 +2112,8 @@ export function convertSandboxToSystemTwin(
     const maxPositiveSpan = Math.max(25, Math.min(180, Math.abs(env.range[1]) > 15 ? Math.abs(env.range[1]) : Math.abs(env.range[0])));
     const targetMm = Number(maxPositiveSpan.toFixed(1));
     const triggerMm = Number((targetMm * 0.92).toFixed(1));
-    const carriedKg = Math.max(0.2, Number(env.carriedMassKg.toFixed(3)));
+    const carriesPart = analysis.machinedNodePaths?.some(path => env.carriedNodeIds.includes(path));
+    const carriedKg = carriesPart ? env.carriedMassKg : Math.max(0.2, Number(env.carriedMassKg.toFixed(3)));
     const leadMm = env.screwLeadMmPerRev ?? 8;
 
     axes.push({
@@ -2816,18 +2829,9 @@ export function saveSandboxMachineToWorkspace(
     name: targetName,
   });
 
-  const referencedKeys = new Set(savedAssembly.nodes.map((n) => n.packageKey));
-  const sourcePkgMap = new Map(sandboxWs.packages.map((p) => [packageKey(p), p]));
-  let nextHost = parseWorkspace(hostWs);
-
-  for (const key of referencedKeys) {
-    if (nextHost.packages.some((p) => packageKey(p) === key)) continue;
-    const pkg = sourcePkgMap.get(key);
-    if (pkg) nextHost = installPackage(nextHost, pkg);
-  }
-
-  nextHost = upsertMechanicalAssembly(nextHost, savedAssembly);
-  return { workspace: nextHost, savedAssembly };
+  const { packages } = deviceCompositionClosure(sandboxWs.packages, savedAssembly.nodes.map((n) => n.packageKey));
+  const nextHost = packages.reduce(installPackage, parseWorkspace(hostWs));
+  return { workspace: upsertMechanicalAssembly(nextHost, savedAssembly), savedAssembly };
 }
 
 /** 从宿主工作区载入指定机器装配及其依赖零件包，准备在积木工坊编辑 */
@@ -2837,14 +2841,18 @@ export function loadSandboxMachineFromWorkspace(
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly } {
   const target = (hostWs.mechanisms ?? []).find((m) => m.id === assemblyId);
   if (!target) throw new Error(`在机器库中找不到「${assemblyId}」。`);
-  const neededKeys = new Set(target.nodes.map((n) => n.packageKey));
-  let sandboxWs = emptyWorkspace();
-  for (const pkg of hostWs.packages) {
-    if (neededKeys.has(packageKey(pkg))) sandboxWs = installPackage(sandboxWs, pkg);
-  }
-  const cloned = parseMechanicalAssembly(target);
-  sandboxWs = { ...sandboxWs, mechanisms: [cloned] };
-  return { workspace: sandboxWs, assembly: cloned };
+  const { packages } = deviceCompositionClosure(hostWs.packages, target.nodes.map((n) => n.packageKey));
+  // 封装内部只允许固定修订，工程 BOM 行只由外层实例引用。
+  const referenced = new Set(target.nodes.map((n) => n.materialId));
+  const installed = new Set(packages.map(packageKey));
+  const materials = hostWs.catalog?.materials
+    .filter((row) => referenced.has(row.id))
+    .map(({ binding, ...row }) => binding?.kind === "device" && installed.has(binding.key) ? { ...row, binding } : row) ?? [];
+  const workspace = parseWorkspace({
+    ...emptyWorkspace(), packages, mechanisms: [target],
+    ...(materials.length && { catalog: { models: [], materials } }),
+  });
+  return { workspace, assembly: workspace.mechanisms![0] };
 }
 
 export function deleteSandboxMachineFromWorkspace(

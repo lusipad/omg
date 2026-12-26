@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
   AlertTriangle,
@@ -15,6 +15,7 @@ import {
   History,
   Layers3,
   PackagePlus,
+  RotateCcw,
   Save,
   Sheet as SheetIcon,
   ShieldCheck,
@@ -84,12 +85,23 @@ export default function ProjectWorkbench() {
   const [selection, setSelection] = useState<Record<string, number>>({});
   const [centerTab, setCenterTab] = useState<"scene" | "calculation" | "trace" | "versions">("scene");
   const [inspectorTab, setInspectorTab] = useState<"parameters" | "components">("parameters");
+  const [highlightedPanel, setHighlightedPanel] = useState<"center" | "inspector" | null>(null);
   const [addOpen, setAddOpen] = useState(false);
   const [versionOpen, setVersionOpen] = useState(false);
   const [versionNote, setVersionNote] = useState("");
   const [addKey, setAddKey] = useState<ModuleKey>("linear_axis");
   const [addName, setAddName] = useState("新直线轴实例");
   const [exporting, setExporting] = useState<"json" | "csv" | null>(null);
+
+  const centerPanelRef = useRef<HTMLElement>(null);
+  const inspectorPanelRef = useRef<HTMLElement>(null);
+  const highlightTimer = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    };
+  }, []);
 
   useEffect(() => {
     if (!project) return;
@@ -124,6 +136,30 @@ export default function ProjectWorkbench() {
   const dirty = selected ? JSON.stringify(configuration) !== JSON.stringify(selected.configuration)
     || instanceName !== selected.instanceName
     || JSON.stringify(selection) !== JSON.stringify(selected.selectedComponentRevisionIds) : false;
+
+  function discardDraft() {
+    if (!selected) return;
+    setConfiguration(selected.configuration as Record<string, number>);
+    setInstanceName(selected.instanceName);
+    setSelection(selected.selectedComponentRevisionIds);
+    toast.info(`已还原「${selected.instanceName}」的未保存修改`);
+  }
+
+  function focusFromTodo(moduleId: number, tab: "calculation" | "components") {
+    setSelectedId(moduleId);
+    const targetPanel: "center" | "inspector" = tab === "components" ? "inspector" : "center";
+    if (tab === "components") setInspectorTab("components");
+    else setCenterTab("calculation");
+
+    setHighlightedPanel(targetPanel);
+    if (highlightTimer.current !== null) window.clearTimeout(highlightTimer.current);
+    highlightTimer.current = window.setTimeout(() => setHighlightedPanel(null), 1500);
+
+    window.requestAnimationFrame(() => {
+      const node = targetPanel === "inspector" ? inspectorPanelRef.current : centerPanelRef.current;
+      node?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    });
+  }
 
   const refresh = async () => {
     await Promise.all([utils.project.detail.invalidate({ projectId }), utils.project.list.invalidate()]);
@@ -198,6 +234,19 @@ export default function ProjectWorkbench() {
     ? selectedAutomationMetadata.candidateNotes.filter((note): note is string => typeof note === "string")
     : [];
 
+  function saveCurrentDraft() {
+    if (!selected || !dirty || archived || Boolean(preview.error) || !instanceName.trim() || saveModule.isPending) return;
+    saveModule.mutate({
+      projectId,
+      projectModuleId: selected.id,
+      moduleVersionId: selected.moduleVersionId,
+      instanceName: instanceName.trim(),
+      configuration,
+      selectedComponentRevisionIds: selection,
+      sortOrder: selected.sortOrder,
+    });
+  }
+
   function openInTwinStudio() {
     if (!project) return;
     try {
@@ -245,33 +294,125 @@ export default function ProjectWorkbench() {
 
   return (
     <ProductLayout>
-      <div className="page-enter p-4 sm:p-6">
-        <header className="mb-5 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
-          <div className="flex min-w-0 items-center gap-3"><Button variant="ghost" size="icon" onClick={() => navigate("/")} aria-label="返回项目列表"><ArrowLeft className="h-4 w-4" /></Button><div className="min-w-0"><div className="flex flex-wrap items-center gap-2"><h1 className="display-title truncate text-2xl font-semibold">{project.name}</h1><StatusBadge status={project.status} /></div><div className="mono mt-1.5 break-words text-xs text-muted-foreground">{project.code} <span className="mx-1.5 text-border">/</span> {project.modules.length} 个模块 <span className="mx-1.5 text-border">/</span> {project.currentVersionNo ? `V${project.currentVersionNo}` : "未冻结"}</div></div></div>
-          <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0"><Button variant="secondary" size="sm" className="gap-2" onClick={openInTwinStudio}><Workflow className="h-3.5 w-3.5" />转入孪生仿真</Button><Button variant="outline" size="sm" className="gap-2" onClick={() => setVersionOpen(true)} disabled={archived}><GitCommitHorizontal className="h-3.5 w-3.5" />冻结版本</Button><Button variant="outline" size="sm" className="gap-2" disabled={exporting !== null} onClick={() => exportProject("csv")}><SheetIcon className="h-3.5 w-3.5" />{exporting === "csv" ? "导出中…" : "溯源 BOM"}</Button><Button size="sm" className="gap-2" disabled={exporting !== null} onClick={() => exportProject("json")}><FileJson className="h-3.5 w-3.5" />{exporting === "json" ? "导出中…" : "导出设计包"}</Button></div>
+      <div className="page-enter min-w-0 p-4 sm:p-6">
+        <header className="mb-4 flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
+          <div className="flex min-w-0 items-center gap-3">
+            <Button variant="ghost" size="icon" onClick={() => navigate("/")} aria-label="返回项目列表">
+              <ArrowLeft className="h-4 w-4" />
+            </Button>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="display-title truncate text-xl font-semibold sm:text-2xl">{project.name}</h1>
+                <StatusBadge status={project.status} />
+              </div>
+              <div className="mono mt-1.5 break-words text-xs text-muted-foreground">
+                {project.code} <span className="mx-1.5 text-border">/</span> {project.modules.length} 个模块 <span className="mx-1.5 text-border">/</span> {project.currentVersionNo ? `V${project.currentVersionNo}` : "未冻结"}
+              </div>
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-2 sm:flex sm:shrink-0 sm:flex-wrap">
+            <Button variant="secondary" size="sm" className="gap-1.5 text-xs" onClick={openInTwinStudio}><Workflow className="h-3.5 w-3.5" />转入孪生仿真</Button>
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs" onClick={() => setVersionOpen(true)} disabled={archived}><GitCommitHorizontal className="h-3.5 w-3.5" />冻结版本</Button>
+            <Button variant="outline" size="sm" className="gap-1.5 text-xs" disabled={exporting !== null} onClick={() => exportProject("csv")}><SheetIcon className="h-3.5 w-3.5" />{exporting === "csv" ? "导出中…" : "溯源 BOM"}</Button>
+            <Button size="sm" className="gap-1.5 text-xs" disabled={exporting !== null} onClick={() => exportProject("json")}><FileJson className="h-3.5 w-3.5" />{exporting === "json" ? "导出中…" : "导出设计包"}</Button>
+          </div>
         </header>
+
+        {/* Unsaved Draft Awareness Bar */}
+        {dirty && selected && (
+          <div
+            role="status"
+            className="mb-4 flex flex-wrap items-center justify-between gap-2.5 rounded-lg border border-amber-400/40 bg-amber-400/10 px-3.5 py-2.5 text-xs"
+          >
+            <div className="flex min-w-0 items-center gap-2 text-amber-200">
+              <AlertTriangle className="size-4 shrink-0 text-amber-300" />
+              <span className="break-words">
+                模块「<strong>{selected.instanceName}</strong>」有未保存修改。当前仅显示实时预览，冻结版本前请先保存生成计算记录。
+              </span>
+            </div>
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button size="sm" variant="outline" className="h-7 gap-1 border-amber-400/35 bg-background/60 px-2.5 text-xs" onClick={discardDraft}>
+                <RotateCcw className="size-3" />
+                放弃修改还原
+              </Button>
+              <Button
+                size="sm"
+                className="h-7 gap-1 px-2.5 text-xs"
+                disabled={archived || Boolean(preview.error) || !instanceName.trim() || saveModule.isPending}
+                onClick={saveCurrentDraft}
+              >
+                <Save className="size-3" />
+                {saveModule.isPending ? "保存中…" : "保存并计算"}
+              </Button>
+            </div>
+          </div>
+        )}
 
         <ProjectTodoPanel
           modules={project.modules}
           automationMetadata={project.auditEvents.find((event) => event.action === "project.auto_generated")?.metadata}
-          onSelect={(moduleId, tab) => {
-            setSelectedId(moduleId);
-            if (tab === "components") setInspectorTab("components");
-            else setCenterTab("calculation");
-          }}
+          onSelect={focusFromTodo}
         />
 
-        <div className="grid items-start gap-4 xl:grid-cols-[220px_minmax(0,1fr)_310px] 2xl:grid-cols-[248px_minmax(0,1fr)_360px]">
-          <aside className="surface overflow-hidden xl:sticky xl:top-4">
-            <div className="flex items-center justify-between border-b px-3 py-3"><span className="eyebrow">整机组成</span><Button variant="ghost" size="icon" className="h-7 w-7" disabled={archived} onClick={() => setAddOpen(true)} aria-label="添加模块"><CirclePlus className="h-4 w-4" /></Button></div>
-            <div className="p-2"><div className="flex items-center gap-2 break-all px-2 py-2 text-xs font-medium"><Boxes className="h-4 w-4 text-primary" />{project.name}</div><div className="ml-[15px] border-l pl-2">{project.modules.map((module) => { const run = module.calculationRuns[0]; return <button key={module.id} className="tree-item" data-active={selectedId === module.id} onClick={() => setSelectedId(module.id)}><ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" /><Box className="h-3.5 w-3.5 shrink-0" /><span className="min-w-0 flex-1"><span className="block truncate text-xs">{module.instanceName}</span><span className="mt-0.5 block text-[9px] text-muted-foreground">{module.moduleVersion.definition.family}</span></span><span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", run?.status === "ok" ? "bg-emerald-400" : run?.status === "warning" ? "bg-amber-400" : "bg-red-400")} /></button>; })}</div>{project.modules.length === 0 && <div className="px-3 py-8 text-center text-[11px] leading-5 text-muted-foreground">尚未添加模块<br />从通用模块库组成设备</div>}</div>
+        <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[220px_minmax(0,1fr)_310px] 2xl:grid-cols-[248px_minmax(0,1fr)_360px]">
+          <aside className="surface min-w-0 overflow-hidden xl:sticky xl:top-4">
+            <div className="flex items-center justify-between border-b px-3 py-3">
+              <span className="eyebrow">整机组成</span>
+              <Button variant="ghost" size="icon" className="h-7 w-7" disabled={archived} onClick={() => setAddOpen(true)} aria-label="添加模块">
+                <CirclePlus className="h-4 w-4" />
+              </Button>
+            </div>
+            <div className="p-2">
+              <div className="flex items-center gap-2 break-all px-2 py-2 text-xs font-medium">
+                <Boxes className="h-4 w-4 shrink-0 text-primary" />
+                {project.name}
+              </div>
+              <div className="ml-[15px] border-l pl-2">
+                {project.modules.map((module) => {
+                  const run = module.calculationRuns[0];
+                  const isSelected = selectedId === module.id;
+                  return (
+                    <button
+                      key={module.id}
+                      className="tree-item"
+                      data-active={isSelected}
+                      onClick={() => setSelectedId(module.id)}
+                    >
+                      <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />
+                      <Box className="h-3.5 w-3.5 shrink-0" />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center gap-1.5 truncate text-xs">
+                          <span className="truncate">{module.instanceName}</span>
+                          {isSelected && dirty && <span className="size-1.5 shrink-0 rounded-full bg-amber-300" title="有未保存修改" />}
+                        </span>
+                        <span className="mt-0.5 block text-[9px] text-muted-foreground">{module.moduleVersion.definition.family}</span>
+                      </span>
+                      <span className={cn("h-1.5 w-1.5 shrink-0 rounded-full", run?.status === "ok" ? "bg-emerald-400" : run?.status === "warning" ? "bg-amber-400" : "bg-red-400")} />
+                    </button>
+                  );
+                })}
+              </div>
+              {project.modules.length === 0 && <div className="px-3 py-8 text-center text-[11px] leading-5 text-muted-foreground">尚未添加模块<br />从通用模块库组成设备</div>}
+            </div>
             <div className="border-t p-3"><Button variant="outline" size="sm" className="w-full gap-2" disabled={archived} onClick={() => setAddOpen(true)}><PackagePlus className="h-3.5 w-3.5" />添加组成模块</Button></div>
             <div className="border-t bg-muted/20 p-3 text-[10px] leading-5 text-muted-foreground">实例配置独立于模块模板。每次保存都会新增计算运行，不会覆盖历史。</div>
           </aside>
 
-          <section className="min-w-0" aria-label="模块分析">
-            <div className="surface overflow-hidden">
-              <div className="grid grid-cols-4 border-b sm:flex sm:px-2">{([{ key: "scene", label: "参数化三维", icon: Boxes }, { key: "calculation", label: "工程初算", icon: Braces }, { key: "trace", label: "计算追溯", icon: History }, { key: "versions", label: "版本与审计", icon: FileClock }] as const).map((tab) => <button key={tab.key} aria-pressed={centerTab === tab.key} onClick={() => setCenterTab(tab.key)} className={cn("flex min-h-11 flex-col items-center justify-center gap-1 border-b-2 border-transparent py-2 text-xs text-muted-foreground transition-colors hover:text-foreground sm:flex-row sm:gap-2 sm:px-3", centerTab === tab.key && "border-primary text-primary")}><tab.icon className="h-3.5 w-3.5" />{tab.label}</button>)}</div>
+          <section ref={centerPanelRef} className="min-w-0" aria-label="模块分析">
+            <div className={cn("surface overflow-hidden", highlightedPanel === "center" && "focus-pulse")}>
+              <div className="grid grid-cols-4 border-b sm:flex sm:px-2">
+                {([{ key: "scene", label: "参数化三维", icon: Boxes }, { key: "calculation", label: "工程初算", icon: Braces }, { key: "trace", label: "计算追溯", icon: History }, { key: "versions", label: "版本与审计", icon: FileClock }] as const).map((tab) => (
+                  <button
+                    key={tab.key}
+                    aria-pressed={centerTab === tab.key}
+                    onClick={() => setCenterTab(tab.key)}
+                    className={cn("flex min-h-11 flex-col items-center justify-center gap-1 border-b-2 border-transparent px-1 py-2 text-[11px] text-muted-foreground transition-colors hover:text-foreground sm:flex-row sm:gap-2 sm:px-3 sm:text-xs", centerTab === tab.key && "border-primary text-primary")}
+                  >
+                    <tab.icon className="h-3.5 w-3.5 shrink-0" />
+                    <span className="truncate">{tab.label}</span>
+                  </button>
+                ))}
+              </div>
               {!selected && centerTab !== "versions" ? <div className="flex min-h-[480px] flex-col items-center justify-center p-8 text-center"><Layers3 className="h-8 w-8 text-muted-foreground" strokeWidth={1.2} /><h2 className="mt-4 text-sm font-medium">选择一个组成模块</h2><p className="mt-2 text-xs text-muted-foreground">三维、参数与计算记录将在这里显示。</p></div> : <>
                 {centerTab === "scene" && selected && selectedKey && <><div className="relative engineering-grid scene-vignette"><Suspense fallback={<div className="flex h-[350px] items-center justify-center text-xs text-muted-foreground sm:h-[440px]">正在加载三维工程视图…</div>}><ModuleScene moduleKey={selectedKey} configuration={configuration} instanceName={instanceName} className="h-[350px] w-full sm:h-[440px]" /></Suspense></div>{preview.result && <div className="grid grid-cols-2 border-t md:grid-cols-4">{primaryMetrics.filter((key) => key in preview.result!.metrics).slice(0, 4).map((key) => <div key={key} className="border-b border-r p-3 last:border-r-0 md:border-b-0"><div className="eyebrow">{metricLabels[key]?.label ?? key}</div><div className="mono mt-2 break-words text-base text-foreground">{preview.result!.metrics[key].toLocaleString("zh-CN", { maximumFractionDigits: 2 })}<span className="ml-1.5 text-[10px] text-muted-foreground">{metricLabels[key]?.unit}</span></div></div>)}</div>}</>}
                 {centerTab === "calculation" && <CalculationView result={preview.result} error={preview.error} />}
@@ -282,13 +423,54 @@ export default function ProjectWorkbench() {
             <div className="mt-3 flex items-start gap-2 rounded-md border border-amber-400/15 bg-amber-400/[.035] px-4 py-3 text-[11px] leading-5 text-muted-foreground"><ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-amber-300" />三维仅用于布局与运动关系沟通；初算未完成强度、寿命、热、刚度、临界转速、附着和安全功能验证，不可直接用于制造。</div>
           </section>
 
-          <aside className="surface min-w-0 overflow-hidden xl:sticky xl:top-4">
+          <aside ref={inspectorPanelRef} className={cn("surface min-w-0 overflow-hidden xl:sticky xl:top-4", highlightedPanel === "inspector" && "focus-pulse")}>
             {selected && selectedKey && <>
-              <div className="flex border-b"><button onClick={() => setInspectorTab("parameters")} className={cn("h-11 flex-1 border-b-2 border-transparent text-xs text-muted-foreground", inspectorTab === "parameters" && "border-primary text-primary")}>需求参数</button><button onClick={() => setInspectorTab("components")} className={cn("h-11 flex-1 border-b-2 border-transparent text-xs text-muted-foreground", inspectorTab === "components" && "border-primary text-primary")}>部件与来源</button></div>
+              <div className="flex border-b">
+                <button onClick={() => setInspectorTab("parameters")} className={cn("h-11 flex-1 border-b-2 border-transparent text-xs text-muted-foreground transition-colors hover:text-foreground", inspectorTab === "parameters" && "border-primary font-medium text-primary")}>需求参数</button>
+                <button onClick={() => setInspectorTab("components")} className={cn("h-11 flex-1 border-b-2 border-transparent text-xs text-muted-foreground transition-colors hover:text-foreground", inspectorTab === "components" && "border-primary font-medium text-primary")}>部件与来源</button>
+              </div>
               <div className="max-h-[calc(100vh-190px)] overflow-y-auto p-4 thin-scrollbar">
                 {inspectorTab === "parameters" ? <>
-                  <div className="mb-4"><div className="flex items-center justify-between"><span className="eyebrow">实例配置</span>{dirty && <span className="text-[10px] text-amber-300">有未保存修改</span>}</div><Label className="mt-3" htmlFor="instance-name">实例名称</Label><Input id="instance-name" className="mt-2" value={instanceName} disabled={archived} onChange={(event) => setInstanceName(event.target.value)} /><div className="mono mt-2 text-[10px] text-muted-foreground">{selectedKey} · V{selected.moduleVersion.version}</div></div>
-                  <div className="space-y-4">{fields.map((field) => <div key={field.key}><label className="field-label" htmlFor={`field-${field.key}`}><span>{field.label}</span><span className="mono text-[10px] font-normal text-primary">{field.unit}</span></label><input id={`field-${field.key}`} className="number-input" type="number" min={field.min} max={field.max} step={field.step} disabled={archived} value={configuration[field.key] ?? ""} onChange={(event) => setConfiguration((current) => ({ ...current, [field.key]: Number(event.target.value) }))} /><p className="mt-1.5 text-[10px] leading-4 text-muted-foreground">{field.description}</p></div>)}</div>
+                  <div className="mb-4">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="eyebrow">实例配置</span>
+                      {dirty && (
+                        <button
+                          type="button"
+                          onClick={discardDraft}
+                          className="inline-flex items-center gap-1 text-[10px] text-amber-300 hover:underline"
+                        >
+                          <RotateCcw className="size-3" />
+                          放弃修改
+                        </button>
+                      )}
+                    </div>
+                    <Label className="mt-3" htmlFor="instance-name">实例名称</Label>
+                    <Input id="instance-name" className="mt-2" value={instanceName} disabled={archived} onChange={(event) => setInstanceName(event.target.value)} />
+                    <div className="mono mt-2 text-[10px] text-muted-foreground">{selectedKey} · V{selected.moduleVersion.version}</div>
+                  </div>
+                  <div className="space-y-4">
+                    {fields.map((field) => (
+                      <div key={field.key}>
+                        <label className="field-label" htmlFor={`field-${field.key}`}>
+                          <span>{field.label}</span>
+                          <span className="mono text-[10px] font-normal text-primary">{field.unit}</span>
+                        </label>
+                        <input
+                          id={`field-${field.key}`}
+                          className="number-input"
+                          type="number"
+                          min={field.min}
+                          max={field.max}
+                          step={field.step}
+                          disabled={archived}
+                          value={configuration[field.key] ?? ""}
+                          onChange={(event) => setConfiguration((current) => ({ ...current, [field.key]: Number(event.target.value) }))}
+                        />
+                        <p className="mt-1.5 text-[10px] leading-4 text-muted-foreground">{field.description}</p>
+                      </div>
+                    ))}
+                  </div>
                 </> : <>
                   <div className="mb-4"><div className="eyebrow">制造商部件修订</div><p className="mt-2 text-[11px] leading-5 text-muted-foreground">每个角色保存具体修订 ID。更换样本修订后需重新保存与计算。</p></div>
                   {candidateNotes.length > 0 && <div className="mb-4 rounded-md border border-sky-400/20 bg-sky-400/[.04] p-3"><div className="text-[10px] font-medium text-sky-300">首次自动候选依据（历史）</div><ul className="mt-2 space-y-2">{candidateNotes.map((note) => <li key={note} className="text-[10px] leading-4 text-muted-foreground">{note}</li>)}</ul></div>}
@@ -299,7 +481,14 @@ export default function ProjectWorkbench() {
               <div className="border-t p-4">
                 {preview.result && <div className="mb-3 flex items-center justify-between"><StatusBadge status={preview.result.status} /><span className="mono text-[9px] text-muted-foreground">LIVE PREVIEW</span></div>}
                 {preview.error && <div className="mb-3 rounded border border-destructive/25 bg-destructive/10 p-2 text-[10px] leading-4 text-red-300">{preview.error}</div>}
-                <Button className="w-full gap-2" disabled={!dirty || archived || Boolean(preview.error) || !instanceName.trim() || saveModule.isPending} onClick={() => saveModule.mutate({ projectId, projectModuleId: selected.id, moduleVersionId: selected.moduleVersionId, instanceName: instanceName.trim(), configuration, selectedComponentRevisionIds: selection, sortOrder: selected.sortOrder })}><Save className="h-4 w-4" />{saveModule.isPending ? "正在保存与计算…" : dirty ? "保存并生成计算记录" : "配置已保存"}</Button>
+                <Button className="w-full gap-2" disabled={!dirty || archived || Boolean(preview.error) || !instanceName.trim() || saveModule.isPending} onClick={saveCurrentDraft}>
+                  <Save className="h-4 w-4" />{saveModule.isPending ? "正在保存与计算…" : dirty ? "保存并生成计算记录" : "配置已保存"}
+                </Button>
+                {dirty && (
+                  <Button variant="outline" size="sm" className="mt-2 w-full gap-1.5 text-xs" onClick={discardDraft}>
+                    <RotateCcw className="h-3.5 w-3.5" />放弃修改还原
+                  </Button>
+                )}
                 <Button variant="ghost" size="sm" className="mt-2 w-full gap-2 text-muted-foreground hover:text-destructive" disabled={archived || removeModule.isPending} onClick={() => { if (window.confirm(`确定从整机移除“${selected.instanceName}”？历史审计事件保留，该实例的计算记录将一并删除。`)) removeModule.mutate({ projectId, projectModuleId: selected.id }); }}><Trash2 className="h-3.5 w-3.5" />移除此实例</Button>
               </div>
             </>}

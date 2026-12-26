@@ -44,7 +44,7 @@ function createView(host: HTMLDivElement, renderer: THREE.WebGLRenderer, geometr
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
   const canvas = renderer.domElement;
-  canvas.className = "block h-full w-full focus-visible:outline-offset-[-3px]";
+  canvas.className = "block h-full w-full touch-none select-none focus-visible:outline-offset-[-3px]";
   canvas.setAttribute("role", "img");
   canvas.setAttribute("aria-label", title);
   canvas.setAttribute("aria-description", "拖动或使用方向键旋转视角，滚轮、双指或加减键缩放，Home 键复位。");
@@ -341,27 +341,41 @@ function coordinate(metres: number, unit: "m" | "mm") {
   const value = metres * 1000;
   return coordinates.format(Math.abs(value) < 0.005 ? 0 : value);
 }
-function Projection({ trail, sample, side, unit, pointName, minimumSpan }: {
-  trail: SceneSample[]; sample: SceneSample; side: boolean; unit: "m" | "mm"; pointName: string; minimumSpan: number;
+function Projection({ trail, ghostPointsM, sample, side, unit, pointName, minimumSpan }: {
+  trail: SceneSample[];
+  ghostPointsM?: readonly (readonly [number, number, number])[];
+  sample: SceneSample;
+  side: boolean;
+  unit: "m" | "mm";
+  pointName: string;
+  minimumSpan: number;
 }) {
   const axis = side ? 2 : 1, title = side ? "XZ 侧视" : "XY 俯视";
   const chart = useMemo(() => {
-    const points = trail.map(({ pointM }) => [pointM[0], pointM[axis]]);
-    const xs = points.map((point) => point[0]), ys = points.map((point) => point[1]);
-    const xmin = points.length ? Math.min(...xs) : 0, xmax = points.length ? Math.max(...xs) : 0;
-    const ymin = points.length ? Math.min(...ys) : 0, ymax = points.length ? Math.max(...ys) : 0;
+    const points = trail.map(({ pointM }) => [pointM[0], pointM[axis]] as const);
+    const ghostPts = (ghostPointsM ?? []).map((p) => [p[0], p[axis]] as const);
+    const allPts = [...points, ...ghostPts];
+    const xs = allPts.map((point) => point[0]), ys = allPts.map((point) => point[1]);
+    const xmin = allPts.length ? Math.min(...xs) : 0, xmax = allPts.length ? Math.max(...xs) : 0;
+    const ymin = allPts.length ? Math.min(...ys) : 0, ymax = allPts.length ? Math.max(...ys) : 0;
     const scale = Math.min(225 / Math.max(minimumSpan, xmax - xmin), 110 / Math.max(minimumSpan, ymax - ymin));
     const x = (value: number) => 166 + (value - (xmin + xmax) / 2) * scale;
     const y = (value: number) => 78 - (value - (ymin + ymax) / 2) * scale;
-    return { x, y, path: points.map(([a, b], i) => `${i ? "L" : "M"}${x(a).toFixed(2)},${y(b).toFixed(2)}`).join(" "),
+    return {
+      x,
+      y,
+      path: points.map(([a, b], i) => `${i ? "L" : "M"}${x(a).toFixed(2)},${y(b).toFixed(2)}`).join(" "),
+      ghostPath: ghostPts.map(([a, b], i) => `${i ? "L" : "M"}${x(a).toFixed(2)},${y(b).toFixed(2)}`).join(" "),
       x0: (xmin + xmax) / 2 - 125 / scale, x1: (xmin + xmax) / 2 + 125 / scale,
-      y0: (ymin + ymax) / 2 - 65 / scale, y1: (ymin + ymax) / 2 + 65 / scale };
-  }, [axis, trail, minimumSpan]);
+      y0: (ymin + ymax) / 2 - 65 / scale, y1: (ymin + ymax) / 2 + 65 / scale,
+    };
+  }, [axis, trail, ghostPointsM, minimumSpan]);
   return <figure className="min-w-0">
     <figcaption className="text-xs text-muted-foreground">{title} · {unit}</figcaption>
     <svg viewBox="0 0 300 163" role="img" aria-label={`${pointName}轨迹 ${title}投影`} className="mt-1 block w-full">
       <rect x="41" y="13" width="250" height="130" fill="#12161c" stroke="#475263" />
       <path d="M41 78H291 M166 13V143" fill="none" stroke="#303a49" strokeDasharray="3 4" />
+      {chart.ghostPath && <path d={chart.ghostPath} fill="none" stroke={ghostTrailColor} strokeWidth="1.5" strokeDasharray="4 3" opacity="0.8" />}
       <path d={chart.path} fill="none" stroke={trailColor} strokeWidth="2" />
       <circle cx={chart.x(sample.pointM[0])} cy={chart.y(sample.pointM[axis])} r="4" fill={tipColor} />
       <g fill="#adb7c6" fontSize="10">
@@ -419,35 +433,79 @@ export default function PhysicsScene({
   useEffect(() => { view.current?.setPose(sample, showContacts); }, [geometry, sample, showContacts]);
   useEffect(() => { if (focus) view.current?.resetView(); }, [geometry, focus]);
 
-  return <figure className="min-w-0 overflow-hidden rounded-md border bg-background">
+  const contactCount = showContacts ? (sample.contacts?.length ?? 0) : 0;
+  const slipCount = showContacts ? (sample.contacts?.filter((c) => c.slipping).length ?? 0) : 0;
+
+  return <figure className="min-w-0 overflow-hidden rounded-lg border border-border/80 bg-[#12161e]">
     <div className={unavailable ? "hidden" : "relative min-h-0"}>
-      <div ref={mount} className="physics-canvas h-[320px] w-full sm:h-[385px] lg:h-[420px]" />
-      <Button size="sm" variant="outline" className="absolute right-3 top-3 bg-background/90" onClick={() => view.current?.resetView()}><RotateCcw />复位视角</Button>
-      <span className="pointer-events-none absolute bottom-2 left-3 rounded bg-background/75 px-2 py-1 text-[10px] text-muted-foreground">{worktable ? "Z 向上 · 地面每格 50 mm" : "世界坐标 · Z 向上"}</span>
+      <div ref={mount} className="physics-canvas scene-vignette h-[320px] w-full sm:h-[385px] lg:h-[420px]" />
+
+      {/* Top-right floating camera action bar */}
+      <div className="absolute right-2.5 top-2.5 flex items-center gap-1.5">
+        <Button
+          size="sm"
+          variant="outline"
+          title="复位镜头视角 (快捷键 Home)"
+          className="h-8 min-h-8 gap-1.5 rounded-full border-border/80 bg-background/85 px-2.5 text-[11px] font-medium backdrop-blur-md hover:border-primary/50 hover:bg-background/95"
+          onClick={() => view.current?.resetView()}
+        >
+          <RotateCcw className="size-3.5 text-primary" />
+          <span>复位视角</span>
+        </Button>
+      </div>
+
+      {/* Bottom-left coordinate & interaction hint capsule */}
+      <div className="pointer-events-none absolute bottom-2.5 left-2.5 right-2.5 flex flex-wrap items-center justify-between gap-1.5">
+        <span className="inline-flex items-center gap-1.5 rounded-full border border-white/10 bg-[#10141c]/80 px-2.5 py-1 text-[10.5px] text-slate-300 backdrop-blur-md">
+          <span className="mono rounded bg-primary/15 px-1 py-0.2 text-[9.5px] font-semibold text-primary">Z↑</span>
+          <span>{worktable ? "地面每格 50 mm" : "世界坐标系"}</span>
+          <span className="hidden text-slate-500 sm:inline">·</span>
+          <span className="hidden text-slate-400 sm:inline">拖拽旋转 · 滚轮/双指缩放 · Home 复位</span>
+        </span>
+
+        {contactCount > 0 && (
+          <span
+            className={`mono inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-medium backdrop-blur-md ${
+              slipCount > 0
+                ? "border-rose-500/45 bg-rose-950/75 text-rose-200"
+                : "border-emerald-500/40 bg-emerald-950/70 text-emerald-200"
+            }`}
+          >
+            <span className={`size-1.5 rounded-full ${slipCount > 0 ? "bg-rose-400" : "bg-emerald-400"}`} />
+            接触力 {contactCount} 点{slipCount > 0 ? ` · ${slipCount} 打滑` : " · 抓牢"}
+          </span>
+        )}
+      </div>
     </div>
     {unavailable && <div className="p-4">
-      <p className="mb-3 text-sm">WebGL 不可用，显示{pointName}轨迹的世界坐标投影。</p>
+      <p className="mb-3 text-sm text-muted-foreground">WebGL 不可用，已自动切换为{pointName}轨迹的双视图正交投影。</p>
       <div className="grid gap-3 sm:grid-cols-2">{[false, true].map((side) =>
-        <Projection key={String(side)} trail={trail.length ? trail : [sample]} sample={sample} side={side} unit={unit} pointName={pointName}
+        <Projection key={String(side)} trail={trail.length ? trail : [sample]} ghostPointsM={ghostPointsM} sample={sample} side={side} unit={unit} pointName={pointName}
           minimumSpan={worktable ? 0.02 : Math.max(1e-9, geometry.extentM * 0.03)} />)}</div>
     </div>}
-    <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-t px-3 py-2 text-[11px] text-muted-foreground">
-      <span className="flex flex-wrap items-center gap-2">
-        <i className="h-0.5 w-4" style={{ backgroundColor: trailColor }} />{pointName}轨迹
+    <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 border-t border-border/80 bg-card/85 px-3 py-2 text-[11px] text-muted-foreground">
+      <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+        <span className="inline-flex items-center gap-1.5">
+          <i className="h-0.5 w-3.5 rounded-full" style={{ backgroundColor: trailColor }} />
+          {pointName}轨迹
+        </span>
         {ghostPointsM && ghostPointsM.length > 1 && (
-          <>
-            <i className="ml-1 h-0.5 w-4" style={{ backgroundColor: ghostTrailColor }} />
+          <span className="inline-flex items-center gap-1.5 text-amber-200/90">
+            <i className="h-0.5 w-3.5 rounded-full" style={{ backgroundColor: ghostTrailColor }} />
             <span>{ghostLabel ?? "对比基准轨迹"}</span>
-          </>
+          </span>
         )}
-        <i className="ml-1 h-2 w-2 rounded-full" style={{ backgroundColor: tipColor }} />当前{pointName}
-        {showContacts && (sample.contacts?.length ?? 0) > 0 && (
-          <span className="ml-1 rounded bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
-            接触力 {sample.contacts!.length} 点 (绿=静抓地 / 红=打滑)
+        <span className="inline-flex items-center gap-1.5">
+          <i className="size-2 rounded-full" style={{ backgroundColor: tipColor }} />
+          当前{pointName}
+        </span>
+        {contactCount > 0 && (
+          <span className="rounded border border-emerald-500/30 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] text-emerald-300">
+            接触力 {contactCount} 点 (绿=静抓地 / 红=打滑)
           </span>
         )}
       </span>
-      <output aria-label={coordinateLabel} aria-live="off" className="mono text-foreground/85">
+      <output aria-label={coordinateLabel} aria-live="off" className="mono text-[11px] font-medium text-foreground/90">
         X {coordinate(sample.pointM[0], unit)} · Y {coordinate(sample.pointM[1], unit)} · Z {coordinate(sample.pointM[2], unit)} {unit}
       </output>
     </figcaption>

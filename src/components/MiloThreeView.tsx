@@ -12,7 +12,7 @@ type Props = {
 };
 
 export default function MiloThreeView({ path, sample, frame, onUnavailable }: Props) {
-  const [cameraView, setCameraView] = useState<MiloCameraView>("workpiece");
+  const [cameraView, setCameraView] = useState<MiloCameraView>("machine");
   const [showPath, setShowPath] = useState(true);
   const view = useRef<ReturnType<typeof createMiloThreeView> | null>(null);
   const report = useRef(onUnavailable);
@@ -33,7 +33,7 @@ export default function MiloThreeView({ path, sample, frame, onUnavailable }: Pr
   useLayoutEffect(() => { view.current?.update(sample, frame); }, [sample, frame, path]);
 
   return <figure className="min-w-0" aria-label="Milo 交互式三维视图">
-    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b px-3 py-2">
+    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-y bg-background/40 px-3 py-2">
       <div className="flex items-center gap-1" role="group" aria-label="取景对象">
         <Button type="button" size="sm" variant={cameraView === "workpiece" ? "secondary" : "ghost"} aria-pressed={cameraView === "workpiece"} onClick={() => setCameraView("workpiece")}>工件特写</Button>
         <Button type="button" size="sm" variant={cameraView === "machine" ? "secondary" : "ghost"} aria-pressed={cameraView === "machine"} onClick={() => setCameraView("machine")}>整机视图</Button>
@@ -43,16 +43,16 @@ export default function MiloThreeView({ path, sample, frame, onUnavailable }: Pr
         <Button type="button" size="sm" variant="outline" onClick={() => view.current?.reset()}><RotateCcw />复位视角</Button>
       </div>
     </div>
-    <div className="relative bg-[#121c19]">
-      <div ref={mount} className="w-full" style={{ height: "clamp(320px, 46vw, 590px)" }} />
+    <div className="relative bg-[#13171e]">
+      <div ref={mount} className="h-[clamp(214px,61vw,340px)] w-full lg:h-[clamp(324px,41vh,500px)]" />
       <span className="pointer-events-none absolute bottom-2 left-3 rounded bg-background/75 px-2 py-1 text-[10px] text-muted-foreground">Z 向上 · XYZ 同比例（mm）</span>
     </div>
     <figcaption className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-t px-3 py-2 text-[11px] leading-5 text-muted-foreground">
-      <span>拖动旋转，右键平移，滚轮缩放。触屏双指可平移或缩放。</span>
+      <span className="hidden sm:inline">拖动旋转 · 右键平移 · 滚轮或双指缩放</span>
       {showPath && <span className="inline-flex flex-wrap items-center gap-x-3">
-        <span className="inline-flex items-center gap-1"><i className="w-4 border-t border-dashed border-[#a4bbd0]" />计划全程</span>
-        <span className="inline-flex items-center gap-1"><i className="h-0.5 w-4 bg-[#ffd18d]" />已走刀路</span>
-        <span className="inline-flex items-center gap-1"><i className="size-1.5 rounded-full bg-[#ff875f]" />当前刀尖</span>
+        <span className="inline-flex items-center gap-1"><i className="w-4 border-t border-dashed border-[#74b4ff]" />计划全程</span>
+        <span className="inline-flex items-center gap-1"><i className="h-0.5 w-4 bg-[#ff7537]" />已走刀路</span>
+        <span className="inline-flex items-center gap-1"><i className="size-1.5 rounded-full bg-[#ffdb91]" />当前刀尖</span>
       </span>}
     </figcaption>
   </figure>;

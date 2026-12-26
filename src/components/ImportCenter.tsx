@@ -1,6 +1,6 @@
-import { useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import { useId, useMemo, useRef, useState, type ChangeEvent, type DragEvent } from "react";
 import { useLocation, useNavigate } from "react-router";
-import { BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Cpu, Download, FileSpreadsheet, FileUp, FolderInput, FolderOpen, Link2, Package, Play, Plus, Search } from "lucide-react";
+import { ArrowRight, BookOpen, ChevronDown, ChevronUp, ClipboardPaste, Cpu, Download, FileSpreadsheet, FileUp, FolderInput, FolderOpen, Link2, Package, Play, Plus, Search, Upload } from "lucide-react";
 import {
   effectiveModelBindings,
   evaluateBindingReadiness,
@@ -50,6 +50,8 @@ function ImportEntry({
   const [intakeTab, setIntakeTab] = useState<"files" | "material">("files");
   const [pasteOpen, setPasteOpen] = useState(false);
   const [metadataOpen, setMetadataOpen] = useState(false);
+  const [isDragging, setIsDragging] = useState(false);
+  const dragDepth = useRef(0);
   const [{ text, name, source }, setDraft] = useState(emptyPaste);
   const revision = useRef(0);
   function edit(field: keyof typeof emptyPaste, value: string) {
@@ -60,6 +62,32 @@ function ImportEntry({
     const selected = Array.from(event.currentTarget.files ?? []);
     event.currentTarget.value = "";
     if (selected.length) onImportFiles(selected);
+  }
+  function handleDragEnter(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current++;
+    if (event.dataTransfer.types.includes("Files")) setIsDragging(true);
+  }
+  function handleDragOver(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    if (!isDragging && event.dataTransfer.types.includes("Files")) setIsDragging(true);
+  }
+  function handleDragLeave(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setIsDragging(false);
+  }
+  function handleDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    event.stopPropagation();
+    dragDepth.current = 0;
+    setIsDragging(false);
+    const dropped = Array.from(event.dataTransfer.files ?? []);
+    if (dropped.length) onImportFiles(dropped);
   }
 
   return <section className="surface min-w-0 space-y-4 rounded-2xl p-4 sm:p-6" aria-label="统一导入入口">
@@ -109,11 +137,57 @@ function ImportEntry({
       </Button>
     </div>
 
+    {!collapsed && (
+      <ol aria-label="导入三步流程" className="grid gap-2 rounded-lg border border-border/70 bg-background/40 px-3 py-2.5 text-xs sm:grid-cols-3">
+        {[
+          { step: "1", title: "选文件或拖入", desc: "支持多文件、文件夹或粘贴链接" },
+          { step: "2", title: "核对识别结果与写入范围", desc: "预览新增、合并或替换清单" },
+          { step: "3", title: "直达装配或试跑", desc: "安装后一键带入工作台仿真" },
+        ].map((item, idx) => (
+          <li key={item.step} className="flex items-start gap-2">
+            <span className="mono mt-0.5 inline-grid size-5 shrink-0 place-items-center rounded-full border border-primary/40 bg-primary/15 text-[11px] font-semibold text-primary">
+              {item.step}
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 font-medium text-foreground/95">
+                <span>{item.title}</span>
+                {idx < 2 && <ArrowRight className="hidden size-3 text-muted-foreground sm:inline" aria-hidden="true" />}
+              </div>
+              <p className="text-[11px] text-muted-foreground">{item.desc}</p>
+            </div>
+          </li>
+        ))}
+      </ol>
+    )}
+
     {!collapsed && intakeTab === "files" && (
       <div className="space-y-4">
-        <div className="engineering-grid grid items-center gap-5 rounded-xl border px-3 py-5 sm:px-8 sm:py-8 lg:grid-cols-[1fr_auto]">
+        <div
+          onDragEnter={handleDragEnter}
+          onDragOver={handleDragOver}
+          onDragLeave={handleDragLeave}
+          onDrop={handleDrop}
+          data-dragging={isDragging || undefined}
+          className={`engineering-grid grid items-center gap-5 rounded-xl border-2 border-dashed px-4 py-5 transition-all sm:px-8 sm:py-7 lg:grid-cols-[1fr_auto] ${
+            isDragging
+              ? "border-primary bg-primary/10 ring-2 ring-primary/30"
+              : "border-border/80 hover:border-primary/45"
+          }`}
+        >
           <div className="space-y-4">
-            <p className="text-sm leading-6 text-foreground/90">选择本地模型或粘贴资料，核对识别结果后再导入工程。</p>
+            <div className="flex items-start gap-3">
+              <span className={`grid size-10 shrink-0 place-items-center rounded-lg border transition-colors ${isDragging ? "border-primary bg-primary text-primary-foreground" : "border-primary/30 bg-primary/10 text-primary"}`}>
+                <Upload className="size-5" />
+              </span>
+              <div className="space-y-1">
+                <p className="text-sm font-medium leading-6 text-foreground">
+                  {isDragging ? "松开鼠标，立即识别并预览写入范围" : "拖放工程包、物理模型或 G 代码到此区域，或点击下方按钮导入"}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  所有导入均先展示预览与覆盖范围，确认后才会写入当前本机工程。
+                </p>
+              </div>
+            </div>
             <div className="flex flex-wrap items-center gap-2 [&_button]:h-10 [&_button]:text-[13px] max-sm:[&_button]:grow">
               <Button size="sm" onClick={() => files.current?.click()}><FileUp />选择文件</Button>
               <Button size="sm" variant="outline" onClick={() => directory.current?.click()}><FolderOpen />选择文件夹</Button>
@@ -363,7 +437,7 @@ function projectResources(workspace: TwinWorkspace) {
       category: row.id.startsWith("doc-") ? "设备手册" : row.id.startsWith("bom-") ? "BOM 物料" : "资料记录",
       solverTag: "BOM / 规格源",
       name: row.name,
-      detail: [`${row.quantity}${row.unit ? " " + row.unit : ""}`, row.manufacturer, row.model,
+      detail: [`${row.quantity}${row.unit ? " " + row.unit : ""}`, row.manufacturer, row.model, row.revision && `修订 ${row.revision}`,
         row.leadMmPerRev !== undefined && `导程 ${row.leadMmPerRev} mm/rev`,
         row.massKg !== undefined && `移动质量 ${row.massKg} kg`,
         (row.massKg !== undefined || row.leadMmPerRev !== undefined) && row.source].filter(Boolean).join(" · "),
@@ -386,6 +460,7 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
   const section = route.view === "resources" ? route.section : undefined;
   const filter: Filter = section === "physics" || section === "device" || section === "material" || section === "system" ? section : "all";
   const [query, setQuery] = useState("");
+  const [readinessFilter, setReadinessFilter] = useState<"all" | "ready" | "pending">("all");
   const [showComponents, setShowComponents] = useState(false);
   const [cursor, setCursor] = useState({ filter, query, page: 0 });
   const [selected, setSelected] = useState<string | null>(null);
@@ -407,9 +482,10 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
   const matches = useMemo(() => {
     const needle = query.trim().toLowerCase();
     return resources.filter(item => (filter === "all" || item.section === filter)
+      && (readinessFilter === "all" || item.statusBadge?.tone === readinessFilter)
       && (item.kind !== "device" || showComponents || needle || !componentKeys.has(packageKey(item.device)))
-      && (!needle || [item.name, item.category, item.detail, item.kind === "device" ? item.device.source.title : ""].join(" ").toLowerCase().includes(needle)));
-  }, [resources, filter, query, showComponents, componentKeys]);
+      && (!needle || [item.name, item.category, item.solverTag, item.detail, item.kind === "device" ? item.device.source.title : ""].join(" ").toLowerCase().includes(needle)));
+  }, [resources, filter, readinessFilter, query, showComponents, componentKeys]);
   const lastPage = Math.max(0, Math.ceil(matches.length / pageSize) - 1);
   const page = cursor.filter === filter && cursor.query === query ? Math.min(cursor.page, lastPage) : 0;
   const rows = matches.slice(page * pageSize, (page + 1) * pageSize);
@@ -488,23 +564,55 @@ export default function ImportCenter({ workspace, onChange, onOpenDevice, onPrev
           </label>
         )}
       </div>
-      {!!componentKeys.size && !query.trim() && (filter === "all" || filter === "device") && <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
-        <input type="checkbox" checked={showComponents} onChange={event => {
-          setShowComponents(event.currentTarget.checked); setCursor({ filter, query, page: 0 });
-        }} />显示随附子件（{componentKeys.size} 个修订）
-      </label>}
-      {!resources.length ? <div className="flex flex-col items-center gap-3 border-t py-5 text-center sm:py-10">
+      {resources.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div role="group" aria-label="按就绪状态筛选" className="flex flex-wrap items-center gap-1.5">
+            {([
+              { key: "all", label: "全部状态" },
+              { key: "ready", label: "可执行就绪" },
+              { key: "pending", label: "待补参数 / 待建模" },
+            ] as const).map((tab) => (
+              <button
+                key={tab.key}
+                type="button"
+                aria-pressed={readinessFilter === tab.key}
+                onClick={() => {
+                  setReadinessFilter(tab.key);
+                  setCursor({ filter, query, page: 0 });
+                }}
+                className={`rounded-md border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  readinessFilter === tab.key
+                    ? "border-primary/50 bg-primary/12 text-primary"
+                    : "border-border/70 bg-background/40 text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+          {!!componentKeys.size && !query.trim() && (filter === "all" || filter === "device") && <label className="inline-flex items-center gap-2 text-xs text-muted-foreground">
+            <input type="checkbox" checked={showComponents} onChange={event => {
+              setShowComponents(event.currentTarget.checked); setCursor({ filter, query, page: 0 });
+            }} />显示随附子件（{componentKeys.size} 个修订）
+          </label>}
+        </div>
+      )}
+      {!resources.length ? <div className="flex flex-col items-center gap-3.5 border-t py-6 text-center sm:py-10">
         <Package className="size-9 text-muted-foreground" strokeWidth={1.3} />
-        <p className="text-sm font-semibold">本机工程暂无资源</p>
-        <p className="text-[13px] leading-6 text-muted-foreground">导入后可在这里查看和使用器件、模型与物料。也可以先试跑一个算例。</p>
-        <div className="mt-2 flex flex-wrap justify-center gap-2 [&_button]:h-10 [&_button]:text-[13px] max-sm:[&_button]:w-full">
+        <div className="space-y-1">
+          <p className="text-sm font-semibold">本机工程暂无资源</p>
+          <p className="max-w-md text-[13px] leading-6 text-muted-foreground">
+            直接把模型、工程包、G 代码或 BOM 表拖入上方虚线框即可识别预览；也可以先试跑标准算例体验完整流程。
+          </p>
+        </div>
+        <div className="mt-1 flex flex-wrap justify-center gap-2 [&_button]:h-10 [&_button]:text-[13px] max-sm:[&_button]:w-full">
           <Button size="sm" variant="outline" onClick={() => navigate(studioHref({ view: "workbench", exampleId: "closed-loop-feed-system" }))}><Play />体验 Modelica 闭环对标</Button>
           <Button size="sm" variant="outline" onClick={() => navigate(studioHref({ view: "workbench", exampleId: "ur5e" }))}><Play />体验 MuJoCo 机械臂</Button>
           <Button size="sm" variant="ghost" className="text-primary" onClick={onBrowseExamples}><BookOpen />浏览标准算例库</Button>
         </div>
       </div> : !rows.length ? <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
         <p className="text-xs text-muted-foreground">当前筛选下没有匹配的资源。</p>
-        <Button variant="ghost" size="sm" onClick={() => { setQuery(""); setCursor({ filter: "all", query: "", page: 0 }); choose("all"); }}>显示全部</Button>
+        <Button variant="ghost" size="sm" onClick={() => { setQuery(""); setReadinessFilter("all"); setCursor({ filter: "all", query: "", page: 0 }); choose("all"); }}>重置筛选</Button>
       </div> : <>
         <div aria-hidden="true" className="hidden grid-cols-[minmax(0,1fr)_14rem_13.5rem] gap-x-4 border-t pb-1 pt-2.5 text-xs font-medium text-muted-foreground md:grid">
           <span>资源名称与规格摘要</span><span>求解引擎 · 类别与状态</span><span className="text-right">操作</span>

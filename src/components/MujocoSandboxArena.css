@@ -1,0 +1,373 @@
+.mujoco-arena {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  min-width: 0;
+  flex: 1;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+/* Top Command & Mode Bar */
+.arena-command-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid hsl(var(--border));
+  background: linear-gradient(180deg, hsl(218 16% 11.5%), hsl(218 16% 9.2%));
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.04), 0 6px 18px rgb(0 0 0 / 0.22);
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.arena-command-bar__left,
+.arena-command-bar__right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.arena-mode-switch {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, auto));
+  gap: 3px;
+  padding: 3px;
+  border-radius: 9px;
+  border: 1px solid hsl(var(--border));
+  background: #0c1016;
+}
+
+.arena-mode-switch__btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+  white-space: nowrap;
+}
+
+.arena-mode-switch__btn:hover:not(:disabled) {
+  color: hsl(var(--foreground));
+  background: rgb(255 255 255 / 0.04);
+}
+
+.arena-mode-switch__btn[data-active="true"][data-mode="batch"] {
+  background: hsl(var(--primary) / 0.18);
+  color: hsl(var(--primary));
+  box-shadow: inset 0 0 0 1px hsl(var(--primary) / 0.45);
+}
+
+.arena-mode-switch__btn[data-active="true"][data-mode="live"] {
+  background: rgb(16 185 129 / 0.18);
+  color: #6ee7b7;
+  box-shadow: inset 0 0 0 1px rgb(16 185 129 / 0.48);
+}
+
+/* Main 2-Column Workspace */
+.arena-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) clamp(332px, 28vw, 412px);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  min-width: 0;
+}
+
+.arena-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.arena-stage__viewport {
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.arena-stage__viewport > figure {
+  flex: 1;
+  min-height: 0;
+}
+
+/* Oscilloscope-Grade Playback Timeline Bar */
+.arena-timeline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px solid hsl(var(--border));
+  background: #0d1117;
+  flex-shrink: 0;
+  min-width: 0;
+}
+
+.arena-timeline__transport {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.arena-timeline__scrubber-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 160px;
+  min-width: 120px;
+  height: 26px;
+}
+
+.arena-timeline__track {
+  position: relative;
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgb(148 163 184 / 0.18);
+  overflow: visible;
+  pointer-events: none;
+}
+
+.arena-timeline__fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, hsl(var(--primary) / 0.75), hsl(var(--primary)));
+}
+
+.arena-timeline__peak-marker {
+  position: absolute;
+  top: 50%;
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #38bdf8;
+  border: 1.5px solid #0d1117;
+  box-shadow: 0 0 8px rgb(56 189 248 / 0.85);
+  transform: translate(-50%, -50%);
+}
+
+.arena-timeline__range {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  cursor: pointer;
+  appearance: none;
+  background: transparent;
+}
+
+.arena-timeline__range::-webkit-slider-thumb {
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: hsl(var(--primary));
+  border: 2px solid #0d1117;
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.35);
+  transition: transform 0.12s ease;
+}
+
+.arena-timeline__range::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+.arena-timeline__range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 999px;
+  background: hsl(var(--primary));
+  border: 2px solid #0d1117;
+  box-shadow: 0 0 0 2px hsl(var(--primary) / 0.35);
+}
+
+.arena-speed-group {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  border: 1px solid hsl(var(--border));
+  background: hsl(var(--background));
+  padding: 2px;
+  gap: 2px;
+}
+
+.arena-speed-group button {
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.arena-speed-group button[data-active="true"] {
+  background: hsl(var(--primary) / 0.2);
+  color: hsl(var(--primary));
+}
+
+/* Right-Hand Tabbed Instrument Cabin */
+.arena-cabin {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.arena-cabin__tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 3px;
+  padding: 6px;
+  border-bottom: 1px solid hsl(var(--border));
+  background: #0e1218;
+  flex-shrink: 0;
+}
+
+.arena-cabin__tab {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+  padding: 5px 4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  color: hsl(var(--muted-foreground));
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.15;
+  transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.arena-cabin__tab:hover {
+  color: hsl(var(--foreground));
+  background: rgb(255 255 255 / 0.04);
+}
+
+.arena-cabin__tab[aria-selected="true"] {
+  color: hsl(var(--primary));
+  background: hsl(var(--primary) / 0.12);
+  border-color: hsl(var(--primary) / 0.35);
+  font-weight: 600;
+}
+
+.arena-cabin__tab-badge {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  min-width: 7px;
+  height: 7px;
+  border-radius: 999px;
+}
+
+.arena-cabin__body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+}
+
+/* Live WASD Keycap HUD */
+.arena-keycap {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 20px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid hsl(var(--border));
+  background: #141922;
+  font-family: "Fira Code", Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  color: hsl(var(--muted-foreground));
+  transition: background-color 0.1s ease, border-color 0.1s ease, color 0.1s ease;
+}
+
+.arena-keycap[data-pressed="true"] {
+  border-color: rgb(52 211 153 / 0.8);
+  background: rgb(16 185 129 / 0.28);
+  color: #a7f3d0;
+  box-shadow: 0 0 8px rgb(16 185 129 / 0.4);
+}
+
+/* Responsive Breakpoints */
+@media (max-width: 1023px) {
+  .mujoco-arena {
+    overflow-y: auto;
+  }
+
+  .arena-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto auto;
+    flex: none;
+  }
+
+  .arena-stage {
+    overflow: visible;
+  }
+
+  .arena-cabin {
+    overflow: visible;
+  }
+
+  .arena-cabin__body {
+    overflow-y: visible;
+  }
+}
+
+@media (max-width: 640px) {
+  .arena-command-bar {
+    padding: 8px 10px;
+  }
+
+  .arena-mode-switch {
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .arena-mode-switch__btn {
+    padding: 0 8px;
+    font-size: 11.5px;
+  }
+
+  .arena-stage {
+    padding: 8px;
+  }
+
+  .arena-timeline {
+    padding: 8px;
+  }
+
+  .arena-cabin__body {
+    padding: 10px;
+  }
+}

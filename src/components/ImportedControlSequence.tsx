@@ -54,16 +54,23 @@ export function ImportedControlEditor({ actuators, values, stages, duration, onV
         </label>
       </div>}
     </>}
-    {actuators.length > 0 && <div className="thin-scrollbar max-h-72 space-y-3 overflow-y-auto">
-      {actuators.map((item, i) => <label key={i} className="block">
-        <span className="field-label"><span className="break-all">{item.name}</span><span className="shrink-0 text-muted-foreground">{item.unit}</span></span>
-        <Input aria-label={`执行器 ${item.name}`} className="mono" type="number" step="any" min={item.range?.[0]} max={item.range?.[1]} value={displayed[i] ?? ""}
+    {actuators.length > 0 && <div>
+      <p className="mb-1 text-xs font-medium text-muted-foreground">执行器指令 · {actuators.length} 路</p>
+      <div className="thin-scrollbar max-h-56 divide-y overflow-y-auto">
+      {actuators.map((item, i) => <label key={i} className="grid grid-cols-[minmax(0,1fr)_minmax(100px,39%)] items-center gap-2 py-2 pr-1">
+        <span className="min-w-0 break-all text-[13px]">
+          {item.name}
+          <span className="mt-0.5 block text-xs text-muted-foreground">
+            {item.range && `${format(item.range[0])} 至 ${format(item.range[1])} `}{item.unit}
+          </span>
+        </span>
+        <Input aria-label={`执行器 ${item.name}`} className="mono px-2 text-right" type="number" step="any" min={item.range?.[0]} max={item.range?.[1]} value={displayed[i] ?? ""}
           onChange={(event) => {
             const next = displayed.map((value, j) => j === i ? event.target.value : value);
             if (stage) update({ values: next }); else onValues(next);
           }} />
-        {item.range && <span className="mt-1 block text-[11px] text-muted-foreground">范围 {format(item.range[0])} 至 {format(item.range[1])}</span>}
       </label>)}
+      </div>
     </div>}
     <div className="flex flex-wrap items-center gap-2">
       <Button type="button" size="sm" variant="outline" disabled={stages.length >= IMPORTED_PHYSICS_LIMITS.maxStages}
@@ -78,10 +85,19 @@ export function ImportedControlEditor({ actuators, values, stages, duration, onV
 export function ReferenceReadout({ sample, first, name }: { sample: ImportedSample; first: ImportedSample; name?: string }) {
   if (!sample.referenceM || !first.referenceM) return null;
   const z = sample.referenceM[2];
-  return <div className="flex w-full flex-wrap items-baseline gap-x-4 gap-y-1 text-xs text-muted-foreground">
-    <span className="break-all">参考点 {name}</span>
-    <span>参考 ΔZ <output aria-label="参考点相对起点 ΔZ" className="mono text-foreground">{format((z - first.referenceM[2]) * 1000)} mm</output></span>
-    <span>观测点 Z − 参考点 Z <output aria-label="观测点与参考点 Z 差" className="mono text-foreground">{format((sample.pointM[2] - z) * 1000)} mm</output></span>
+  const pointDeltaMm = (sample.pointM[2] - first.pointM[2]) * 1000;
+  const refDeltaMm = (z - first.referenceM[2]) * 1000;
+  const gapMm = (sample.pointM[2] - z) * 1000;
+  const liftedTogether = pointDeltaMm > 2 && refDeltaMm > 2;
+  return <div className="flex w-full flex-wrap items-center gap-x-4 gap-y-1.5 rounded-md border border-border/70 bg-background/50 px-2.5 py-1.5 text-xs text-muted-foreground">
+    <span className="break-all font-medium text-foreground">接触与抬升对照 · {name}</span>
+    <span>参考 ΔZ <output aria-label="参考点相对起点 ΔZ" className="mono text-foreground">{format(refDeltaMm)} mm</output></span>
+    <span>观测点 Z − 参考点 Z <output aria-label="观测点与参考点 Z 差" className="mono text-foreground">{format(gapMm)} mm</output></span>
+    <span className={`ml-auto rounded-full px-2 py-0.5 text-[11px] font-medium ${
+      liftedTogether ? "bg-emerald-500/15 text-emerald-300" : "bg-muted text-muted-foreground"
+    }`}>
+      {liftedTogether ? "工件随夹爪抬升（接触跟随）" : "未进入同步抬升阶段"}
+    </span>
   </div>;
 }
 
@@ -128,7 +144,9 @@ export function SequencePlayback({ stages, samples, sample, pointName, reference
         <thead><tr>{["阶段", "采样（s）", "X（m）", "Y（m）", "Z（m）", "ΔZ（mm）", ...(referenceStart === undefined ? [] : ["参考 ΔZ（mm）", "Z 差（mm）"])].map((label) => <th key={label}><span className="normal-case">{label}</span></th>)}</tr></thead>
         <tbody>{readings.map((row, i) => {
           const value = samples[row.index];
-          return <tr key={i}><td>{row.label}</td><td className="mono">{format(value.timeS)}</td>
+          return <tr key={i} className={sample === value ? "bg-primary/10" : ""}>
+            <td><button type="button" className="whitespace-nowrap font-medium text-primary hover:underline" onClick={() => onSeek(row.index)}>{row.label}</button></td>
+            <td className="mono">{format(value.timeS)}</td>
             {value.pointM.map((metres, axis) => <td className="mono" key={axis}>{format(metres)}</td>)}
             <td className="mono">{format((value.pointM[2] - startZ) * 1000)}</td>
             {referenceStart !== undefined && <><td className="mono">{value.referenceM ? format((value.referenceM[2] - referenceStart) * 1000) : "—"}</td>

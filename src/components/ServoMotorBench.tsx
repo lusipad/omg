@@ -1,10 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, ChevronDown, Layers2, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, ChevronDown, Layers2, RotateCcw, SlidersHorizontal } from "lucide-react";
 import type { MechanicalAssembly } from "@contracts/mechanical-assembly";
 import type { TwinWorkspace } from "@contracts/twin-simulation";
 import { Button } from "@/components/ui/button";
 import {
   CUTAWAY_NODE_BY_ROLE,
+  DEFAULT_PMSM_SELECTION,
   EDU_CNC_X_AXIS_SPEC,
   resolvePmsmFeedAxis,
   roleForCutawayNode,
@@ -26,6 +27,7 @@ interface ServoMotorBenchProps {
   onSelectNode: (id: string) => void;
   onChangeSelection: (next: PmsmPartSelection) => void;
   onSimulate: () => void;
+  onBuildAxis: () => void;
   onOpenEditor: () => void;
   onOpenWorkbench: () => void;
 }
@@ -40,6 +42,7 @@ export default function ServoMotorBench({
   onSelectNode,
   onChangeSelection,
   onSimulate,
+  onBuildAxis,
   onOpenEditor,
   onOpenWorkbench,
 }: ServoMotorBenchProps) {
@@ -165,7 +168,20 @@ export default function ServoMotorBench({
         <div className="focused-bench__controls">
           <div className="focused-bench__heading">
             <h3>选择电机部件</h3>
-            <span>整轴总惯量 {totalInertiaE5.toFixed(2)}×10⁻⁵ kg·m²</span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span>整轴总惯量 {totalInertiaE5.toFixed(2)}×10⁻⁵ kg·m²</span>
+              {(selection.stator !== DEFAULT_PMSM_SELECTION.stator ||
+                selection.rotor !== DEFAULT_PMSM_SELECTION.rotor ||
+                selection.bearing !== DEFAULT_PMSM_SELECTION.bearing) && (
+                <button
+                  type="button"
+                  onClick={() => onChangeSelection(DEFAULT_PMSM_SELECTION)}
+                  className="inline-flex items-center gap-1 rounded border border-input px-2 py-0.5 text-[11px] text-muted-foreground hover:border-foreground/50 hover:text-foreground"
+                >
+                  <RotateCcw size={11} aria-hidden="true" /> 恢复标准件
+                </button>
+              )}
+            </div>
           </div>
           <div className="focused-bench__choices servo-bench__parts" role="group" aria-label="选择电机部件">
             {partCards.map((item) => (
@@ -196,6 +212,7 @@ export default function ServoMotorBench({
         </div>
 
         <div className="focused-bench__actions">
+          <Button type="button" variant="outline" onClick={onBuildAxis}>用当前电机搭直线轴</Button>
           <Button type="button" size="lg" className="focused-bench__run" onClick={onSimulate}>
             去跑阶跃响应 <ArrowRight size={16} />
           </Button>

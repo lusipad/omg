@@ -109,6 +109,11 @@ export default function RoverChassisBench({
         <div className="focused-bench__actions">
           <Button type="button" size="lg" className="focused-bench__run chassis-bench__run" onClick={onSimulate}>去试车 <ArrowRight size={16} /></Button>
           <button type="button" className="focused-bench__link" onClick={onOpenEditor}>完整拼装编辑器</button>
+          {driveCount === 0 && (
+            <p role="status" className="chassis-bench__warn">
+              当前没有接入驱动轮，进入试车前建议至少为一只车轮接入驱动。
+            </p>
+          )}
         </div>
 
         <details className="focused-bench__details">

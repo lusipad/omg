@@ -34,6 +34,8 @@ const Q_ID: [number, number, number, number] = [1, 0, 0, 0];
  * 同时在分析结果中完整保留真实电磁转速 (RPM) 与机电输出功率 (W)。
  */
 export const MUJOCO_MOTOR_OMEGA_SCALE = 1 / 28.5;
+export const MOTOR_TURNS_PER_PHASE = 112;
+export const MOTOR_WINDING_FACTOR = 0.933; // 12-slot 14-pole concentrated winding factor
 
 export type MotorAtomRole =
   | "stator"
@@ -563,8 +565,8 @@ function computeEmergentPhysicsFromLeaves(
       : 0;
 
   // Phase copper resistance R_loop derived from copper geometry (0 when windings absent)
-  const turnsPerPhase = 112;
-  const windingFactorKw = 0.933; // 12-slot 14-pole concentrated winding factor
+  const turnsPerPhase = MOTOR_TURNS_PER_PHASE;
+  const windingFactorKw = MOTOR_WINDING_FACTOR;
   let phaseResistanceOhm = 0;
   if (hasWindings) {
     const slotFill = 0.56;
@@ -1104,10 +1106,10 @@ export function resolveAssemblyEmergentMotors(
 
 export const FROM_ZERO_MOTOR_LAB_DEF = {
   id: "lab-motor",
-  title: "实验 0：从硅钢片与铜线手搓无刷电机（0 → 可复用动力源）",
+  title: "从零造电机",
   goalEquation: "F = B·I·L ⇒ τ = K_t I ,  E_bemf = K_e ω ,  θ_elec = p·θ_mech + 90°",
   summary:
-    "从 0 件空白台起步，依次装入硅钢定子、深沟球轴承、三相紫铜绕组、N42SH 永磁转子与霍尔+FOC 换相板，封装为可驱动火箭涡轮泵、直升机旋翼与四驱车轮的无刷电机模块。",
+    "装入定子、轴承、绕组、永磁转子、霍尔传感器和换相板，试转后将电机装入直线轴。",
   recommendedArena: "lab_floor" as const,
 } as const;
 
@@ -1157,7 +1159,7 @@ export function evaluateFromZeroMotorLabSteps(
   return [
     {
       id: "m1",
-      title: "搭建「硅钢片定子铁芯 + 高速深沟球轴承」（0 → 导磁与同轴支承）",
+      title: !analysis.hasStator ? "放置定子铁芯" : "装上轴承端盖",
       hint: !analysis.hasStator
         ? "先放置 12 槽 0.35mm 硅钢叠片定子作为高磁导率主磁路基座（无铁芯时气隙磁通溃散 Φ_m ≈ 0）。"
         : !analysis.hasBearing
@@ -1169,7 +1171,7 @@ export function evaluateFromZeroMotorLabSteps(
     },
     {
       id: "m2",
-      title: "嵌装「三相紫铜集中绕组」（建立电枢载流导体 I·L）",
+      title: "嵌入三相绕组",
       hint: !step2Done
         ? "将高槽满率漆包紫铜线圈嵌入定子槽膛（R_ph ≈ 0.21 Ω）；缺少绕组时 I = 0 ⇒ 洛伦兹力 F = B·I·L = 0 N。"
         : `三相紫铜绕组已就位（等效相阻 R = ${analysis.phaseResistanceOhm.toFixed(3)} Ω）。`,
@@ -1179,7 +1181,7 @@ export function evaluateFromZeroMotorLabSteps(
     },
     {
       id: "m3",
-      title: "穿入「N42SH 永磁转子与主轴」（注入 7 极对主磁通 Φ_m 与 shaft_tip）",
+      title: "装入永磁转子和主轴",
       hint: !step3Done
         ? "穿入钕铁硼永磁转子轴建立 B_g ≈ 0.85 T 气隙磁场；注意未配电子换相前转子会锁死在单相平衡角！"
         : `7极对永磁转子已就位（K_t = ${analysis.ktNmPerA.toFixed(4)} N·m/A，气隙 δ = ${analysis.airgapMm.toFixed(1)} mm）。`,
@@ -1189,7 +1191,7 @@ export function evaluateFromZeroMotorLabSteps(
     },
     {
       id: "m4",
-      title: "加装「三相霍尔传感器 + FOC 电子换相驱动板」（解锁 90° 正交连续旋转）",
+      title: !analysis.hasHall ? "安装霍尔传感器" : "安装 FOC 换相板",
       hint: !analysis.hasHall
         ? "先装 120° 三相霍尔传感器实时读取转子磁极电角度 θ_e。"
         : !analysis.hasEsc
@@ -1201,11 +1203,11 @@ export function evaluateFromZeroMotorLabSteps(
     },
     {
       id: "m5",
-      title: "封装为可复用「自造高速无刷电机」模块（投入火箭/旋翼/四驱车总装）",
+      title: "核对电机，试转并装轴",
       hint: step5Done
         ? "已完成无刷电机模块封装！现在可直接挂入火箭涡轮泵、共轴双旋翼或四驱车轮驱动下游整机。"
         : readyToEncapsulate
-          ? `电机物理检验全部通过（P_rated = ${analysis.ratedPowerW} W，堵转 ${analysis.stallTorqueNm.toFixed(2)} N·m），点击封装为可复用动力源模块！`
+          ? `估算额定功率 ${analysis.ratedPowerW} W，堵转转矩 ${analysis.stallTorqueNm.toFixed(2)} N·m。`
           : `尚不能封装：${analysis.reason}`,
       done: step5Done,
       ...(readyToEncapsulate && !step5Done

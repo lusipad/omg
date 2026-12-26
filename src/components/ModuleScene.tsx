@@ -8,11 +8,13 @@
  *
  * 注意：模型仅按配置做视觉比例缩放，用于方案沟通，非制造级 CAD。
  */
-import { useEffect, useRef, useState } from 'react';
-import * as THREE from 'three';
-import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { useEffect, useRef, useState } from "react";
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { AlertTriangle, Box, Grid3x3, Loader2, Move3d, Pause, Play, RotateCcw } from "lucide-react";
+import { cn } from "@/lib/utils";
 
-export type ModuleKey = 'linear_axis' | 'rotary_joint' | 'drive_wheel';
+export type ModuleKey = "linear_axis" | "rotary_joint" | "drive_wheel";
 
 export interface ModuleSceneProps {
   moduleKey: ModuleKey;
@@ -22,19 +24,27 @@ export interface ModuleSceneProps {
 }
 
 const ACCENT = 0xff7438;
-const ACCENT_CSS = 'hsl(var(--primary))';
-const BG_COLOR = '#101318';
+const ACCENT_CSS = "hsl(var(--primary))";
+const BG_COLOR = "#101318";
 const DPR_CAP = 2;
 
 const MODULE_LABEL: Record<ModuleKey, string> = {
-  linear_axis: '丝杠直线进给轴',
-  rotary_joint: '伺服减速旋转关节',
-  drive_wheel: '电机减速驱动轮',
+  linear_axis: "丝杠直线进给轴",
+  rotary_joint: "伺服减速旋转关节",
+  drive_wheel: "电机减速驱动轮",
 };
+
+function prefersReducedMotion() {
+  return (
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches
+  );
+}
 
 function cfgNum(configuration: Record<string, number>, key: string, fallback: number): number {
   const v = configuration[key];
-  return typeof v === 'number' && Number.isFinite(v) ? v : fallback;
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
 }
 
 function fmtNum(v: number, digits = 2): string {
@@ -42,25 +52,25 @@ function fmtNum(v: number, digits = 2): string {
 }
 
 /** 汇总某模块在 HTML 面板中展示的关键尺寸（仅展示，不重复计算逻辑）。 */
-function specLines(moduleKey: ModuleKey, c: Record<string, number>): string[] {
+function specLines(moduleKey: ModuleKey, c: Record<string, number>): Array<{ label: string; value: string }> {
   switch (moduleKey) {
-    case 'linear_axis':
+    case "linear_axis":
       return [
-        `有效行程 ${fmtNum(cfgNum(c, 'travelMm', 500), 0)} mm`,
-        `丝杠导程 ${fmtNum(cfgNum(c, 'leadMm', 10), 1)} mm/rev`,
-        `最大速度 ${fmtNum(cfgNum(c, 'maxSpeedMmS', 250), 0)} mm/s`,
+        { label: "有效行程", value: `${fmtNum(cfgNum(c, "travelMm", 500), 0)} mm` },
+        { label: "丝杠导程", value: `${fmtNum(cfgNum(c, "leadMm", 10), 1)} mm/rev` },
+        { label: "最大速度", value: `${fmtNum(cfgNum(c, "maxSpeedMmS", 250), 0)} mm/s` },
       ];
-    case 'rotary_joint':
+    case "rotary_joint":
       return [
-        `等效负载 ${fmtNum(cfgNum(c, 'loadKg', 12), 1)} kg`,
-        `质心半径 ${fmtNum(cfgNum(c, 'centerOfMassM', 0.45), 2)} m`,
-        `减速比 ${fmtNum(cfgNum(c, 'gearRatio', 80), 0)} : 1`,
+        { label: "等效负载", value: `${fmtNum(cfgNum(c, "loadKg", 12), 1)} kg` },
+        { label: "质心半径", value: `${fmtNum(cfgNum(c, "centerOfMassM", 0.45), 2)} m` },
+        { label: "减速比", value: `${fmtNum(cfgNum(c, "gearRatio", 80), 0)} : 1` },
       ];
-    case 'drive_wheel':
+    case "drive_wheel":
       return [
-        `轮半径 ${fmtNum(cfgNum(c, 'wheelRadiusM', 0.1), 3)} m`,
-        `最高车速 ${fmtNum(cfgNum(c, 'maxSpeedMS', 1.2), 1)} m/s`,
-        `减速比 ${fmtNum(cfgNum(c, 'gearRatio', 30), 0)} : 1`,
+        { label: "轮半径", value: `${fmtNum(cfgNum(c, "wheelRadiusM", 0.1), 3)} m` },
+        { label: "最高车速", value: `${fmtNum(cfgNum(c, "maxSpeedMS", 1.2), 1)} m/s` },
+        { label: "减速比", value: `${fmtNum(cfgNum(c, "gearRatio", 30), 0)} : 1` },
       ];
   }
 }
@@ -83,7 +93,7 @@ function createBuildContext(): BuildContext {
     disposables.push(res);
     return res;
   };
-  const mat: BuildContext['mat'] = (color, opts = {}) => {
+  const mat: BuildContext["mat"] = (color, opts = {}) => {
     const m = new THREE.MeshStandardMaterial({
       color,
       metalness: opts.metalness ?? 0.35,
@@ -97,7 +107,7 @@ function createBuildContext(): BuildContext {
   return { disposables, paintables, track, mat };
 }
 
-type Axis = 'x' | 'y' | 'z';
+type Axis = "x" | "y" | "z";
 
 function box(ctx: BuildContext, w: number, h: number, d: number, material: THREE.Material): THREE.Mesh {
   const geo = ctx.track(new THREE.BoxGeometry(w, h, d));
@@ -113,12 +123,12 @@ function cyl(
   radiusBottom: number,
   height: number,
   material: THREE.Material,
-  axis: Axis = 'y',
+  axis: Axis = "y",
   segments = 40,
 ): THREE.Mesh {
   const geo = ctx.track(new THREE.CylinderGeometry(radiusTop, radiusBottom, height, segments));
-  if (axis === 'x') geo.rotateZ(Math.PI / 2);
-  if (axis === 'z') geo.rotateX(Math.PI / 2);
+  if (axis === "x") geo.rotateZ(Math.PI / 2);
+  if (axis === "z") geo.rotateX(Math.PI / 2);
   const mesh = new THREE.Mesh(geo, material);
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -161,9 +171,8 @@ interface BuiltModule {
 // ---------------------------------------------------------------------------
 
 function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltModule {
-  const travelMm = THREE.MathUtils.clamp(cfgNum(c, 'travelMm', 500), 10, 10000);
-  const leadMm = THREE.MathUtils.clamp(cfgNum(c, 'leadMm', 10), 0.5, 100);
-  // 场景长度：行程毫米数按比例映射并夹取，保证极小/极大行程均可读（示意缩放）
+  const travelMm = THREE.MathUtils.clamp(cfgNum(c, "travelMm", 500), 10, 10000);
+  const leadMm = THREE.MathUtils.clamp(cfgNum(c, "leadMm", 10), 0.5, 100);
   const len = THREE.MathUtils.clamp(travelMm / 1000, 0.4, 3.6);
 
   const root = new THREE.Group();
@@ -172,7 +181,6 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
   const screwMat = ctx.mat(0xb8c4d0, { metalness: 0.8, roughness: 0.25 });
   const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
 
-  // 床身与床脚
   const bed = box(ctx, len + 0.7, 0.2, 0.95, bedMat);
   bed.position.y = 0.34;
   root.add(bed);
@@ -184,15 +192,13 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
     }
   }
 
-  // 双导轨
   for (const sz of [-1, 1]) {
     const rail = box(ctx, len + 0.3, 0.09, 0.13, steelMat);
     rail.position.set(0, 0.485, sz * 0.28);
     root.add(rail);
   }
 
-  // 丝杠（两端轴承座支撑）与驱动电机
-  const screw = cyl(ctx, 0.055, 0.055, len, screwMat, 'x');
+  const screw = cyl(ctx, 0.055, 0.055, len, screwMat, "x");
   screw.position.set(0, 0.53, 0);
   root.add(screw);
   for (const sx of [-1, 1]) {
@@ -200,14 +206,13 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
     support.position.set(sx * (len / 2 + 0.12), 0.57, 0);
     root.add(support);
   }
-  const motor = cyl(ctx, 0.14, 0.14, 0.3, bedMat, 'x');
+  const motor = cyl(ctx, 0.14, 0.14, 0.3, bedMat, "x");
   motor.position.set(-(len / 2 + 0.36), 0.53, 0);
   root.add(motor);
-  const motorRing = cyl(ctx, 0.15, 0.15, 0.04, accentMat, 'x');
+  const motorRing = cyl(ctx, 0.15, 0.15, 0.04, accentMat, "x");
   motorRing.position.set(-(len / 2 + 0.22), 0.53, 0);
   root.add(motorRing);
 
-  // 滑台：滑板 + 四个滑块 + 丝杠螺母
   const table = new THREE.Group();
   const plate = box(ctx, 0.55, 0.09, 0.78, accentMat);
   plate.position.y = 0.655;
@@ -224,7 +229,6 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
   table.add(nut);
   root.add(table);
 
-  // 行程尺寸线（前置，避免与模型重叠）
   const dim = makeDimension(
     ctx,
     new THREE.Vector3(-len / 2, 0.5, 0.62),
@@ -232,10 +236,9 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
   );
   root.add(dim.object, dim.anchor);
 
-  // 动画：滑台按行程往复，丝杠/电机随导程关系同步转动
   const amplitude = Math.max(len / 2 - 0.42, 0.05);
-  const period = 4; // 秒，示意速度
-  const animate: BuiltModule['animate'] = (t) => {
+  const period = 4;
+  const animate: BuiltModule["animate"] = (t) => {
     const x = amplitude * Math.sin((t * Math.PI * 2) / period);
     table.position.x = x;
     const revolutions = (x * (travelMm / len)) / leadMm;
@@ -252,11 +255,11 @@ function buildLinearAxis(ctx: BuildContext, c: Record<string, number>): BuiltMod
 }
 
 function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltModule {
-  const comM = THREE.MathUtils.clamp(cfgNum(c, 'centerOfMassM', 0.45), 0.01, 5);
-  const loadKg = THREE.MathUtils.clamp(cfgNum(c, 'loadKg', 12), 0.01, 2000);
-  const gearRatio = THREE.MathUtils.clamp(cfgNum(c, 'gearRatio', 80), 1, 1000);
+  const comM = THREE.MathUtils.clamp(cfgNum(c, "centerOfMassM", 0.45), 0.01, 5);
+  const loadKg = THREE.MathUtils.clamp(cfgNum(c, "loadKg", 12), 0.01, 2000);
+  const gearRatio = THREE.MathUtils.clamp(cfgNum(c, "gearRatio", 80), 1, 1000);
   const armLen = THREE.MathUtils.clamp(comM * 1.6, 0.5, 2.4);
-  const visRatio = Math.min(Math.max(gearRatio, 2), 10); // 视觉化的电机-输出转速差
+  const visRatio = Math.min(Math.max(gearRatio, 2), 10);
 
   const root = new THREE.Group();
   const baseMat = ctx.mat(0x2b3442, { metalness: 0.5, roughness: 0.5 });
@@ -264,7 +267,6 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
   const payloadMat = ctx.mat(0xd8b36a, { metalness: 0.2, roughness: 0.6 });
 
-  // 基座
   const base = cyl(ctx, 0.62, 0.7, 0.18, baseMat);
   base.position.y = 0.09;
   root.add(base);
@@ -272,7 +274,6 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   pedestal.position.y = 0.355;
   root.add(pedestal);
 
-  // 关节（回转部分整体绕竖直轴摆动）
   const yaw = new THREE.Group();
   yaw.position.y = 0.53;
   root.add(yaw);
@@ -287,15 +288,13 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   ring.castShadow = true;
   yaw.add(ring);
 
-  // 关节侧置电机及其输出轴（高速转动以示意减速传动）
-  const motor = cyl(ctx, 0.16, 0.16, 0.42, baseMat, 'z');
+  const motor = cyl(ctx, 0.16, 0.16, 0.42, baseMat, "z");
   motor.position.set(0, 0.21, -0.58);
   yaw.add(motor);
-  const motorShaft = cyl(ctx, 0.05, 0.05, 0.1, accentMat, 'z');
+  const motorShaft = cyl(ctx, 0.05, 0.05, 0.1, accentMat, "z");
   motorShaft.position.set(0, 0.21, -0.82);
   yaw.add(motorShaft);
 
-  // 连杆
   const armGroup = new THREE.Group();
   armGroup.position.y = 0.5;
   yaw.add(armGroup);
@@ -303,13 +302,12 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   arm.position.set(armLen / 2, 0.08, 0);
   armGroup.add(arm);
 
-  // 法兰（含安装孔圈）与负载示意块
   const flange = cyl(ctx, 0.17, 0.17, 0.1, accentMat);
   flange.position.set(armLen, 0.08, 0);
   armGroup.add(flange);
   for (let i = 0; i < 6; i += 1) {
     const a = (i / 6) * Math.PI * 2;
-    const bolt = cyl(ctx, 0.018, 0.018, 0.12, baseMat, 'y', 12);
+    const bolt = cyl(ctx, 0.018, 0.018, 0.12, baseMat, "y", 12);
     bolt.position.set(armLen + Math.cos(a) * 0.12, 0.08, Math.sin(a) * 0.12);
     armGroup.add(bolt);
   }
@@ -318,7 +316,6 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   payload.position.set(armLen, 0.08 + 0.05 + payloadSize / 2, 0);
   armGroup.add(payload);
 
-  // 连杆长度尺寸线（随关节一起回转）
   const dim = makeDimension(
     ctx,
     new THREE.Vector3(0, 0.28, 0.42),
@@ -326,9 +323,8 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
   );
   yaw.add(dim.object, dim.anchor);
 
-  // 动画：关节 ±75° 摆动，电机轴按示意减速比高速旋转
   let shaftAngle = 0;
-  const animate: BuiltModule['animate'] = (t, dt, playing) => {
+  const animate: BuiltModule["animate"] = (t, dt, playing) => {
     yaw.rotation.y = THREE.MathUtils.degToRad(75) * Math.sin((t * Math.PI * 2) / 5);
     if (playing) shaftAngle += dt * visRatio * 1.6;
     motorShaft.rotation.z = shaftAngle;
@@ -343,8 +339,8 @@ function buildRotaryJoint(ctx: BuildContext, c: Record<string, number>): BuiltMo
 }
 
 function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltModule {
-  const wheelRadiusM = THREE.MathUtils.clamp(cfgNum(c, 'wheelRadiusM', 0.1), 0.01, 2);
-  const gearRatio = THREE.MathUtils.clamp(cfgNum(c, 'gearRatio', 30), 1, 1000);
+  const wheelRadiusM = THREE.MathUtils.clamp(cfgNum(c, "wheelRadiusM", 0.1), 0.01, 2);
+  const gearRatio = THREE.MathUtils.clamp(cfgNum(c, "gearRatio", 30), 1, 1000);
   const wheelR = THREE.MathUtils.clamp(wheelRadiusM * 6, 0.5, 1.7);
   const width = wheelR * 0.5;
   const visRatio = Math.min(Math.max(gearRatio, 2), 10);
@@ -355,12 +351,11 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
   const baseMat = ctx.mat(0x2b3442, { metalness: 0.5, roughness: 0.5 });
   const accentMat = ctx.mat(ACCENT, { metalness: 0.25, roughness: 0.4, emissive: 0x481700 });
 
-  // 轮组（轮胎 + 胎面 + 轮毂 + 辐条），绕车轴（Z 轴）转动
   const wheel = new THREE.Group();
   wheel.position.y = wheelR;
   root.add(wheel);
 
-  const tire = cyl(ctx, wheelR, wheelR, width, rubberMat, 'z', 56);
+  const tire = cyl(ctx, wheelR, wheelR, width, rubberMat, "z", 56);
   wheel.add(tire);
   for (let i = 0; i < 18; i += 1) {
     const a = (i / 18) * Math.PI * 2;
@@ -369,7 +364,7 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
     tread.rotation.z = a + Math.PI / 2;
     wheel.add(tread);
   }
-  const rim = cyl(ctx, wheelR * 0.55, wheelR * 0.55, width * 0.82, steelMat, 'z');
+  const rim = cyl(ctx, wheelR * 0.55, wheelR * 0.55, width * 0.82, steelMat, "z");
   wheel.add(rim);
   for (let i = 0; i < 5; i += 1) {
     const a = (i / 5) * Math.PI * 2;
@@ -378,21 +373,19 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
     spoke.rotation.z = a;
     wheel.add(spoke);
   }
-  const hubCap = cyl(ctx, wheelR * 0.18, wheelR * 0.18, width * 0.92, accentMat, 'z');
+  const hubCap = cyl(ctx, wheelR * 0.18, wheelR * 0.18, width * 0.92, accentMat, "z");
   wheel.add(hubCap);
 
-  // 减速器与电机（固定在车架侧，不随轮转动）
   const gearbox = box(ctx, wheelR * 0.7, wheelR * 0.7, 0.4, baseMat);
   gearbox.position.set(0, wheelR, width / 2 + 0.24);
   root.add(gearbox);
-  const motor = cyl(ctx, wheelR * 0.3, wheelR * 0.3, wheelR * 0.75, steelMat, 'z');
+  const motor = cyl(ctx, wheelR * 0.3, wheelR * 0.3, wheelR * 0.75, steelMat, "z");
   motor.position.set(0, wheelR, width / 2 + 0.44 + wheelR * 0.375);
   root.add(motor);
-  const motorShaft = cyl(ctx, wheelR * 0.08, wheelR * 0.08, 0.12, accentMat, 'z');
+  const motorShaft = cyl(ctx, wheelR * 0.08, wheelR * 0.08, 0.12, accentMat, "z");
   motorShaft.position.set(0, wheelR, width / 2 + 0.5 + wheelR * 0.75);
   root.add(motorShaft);
 
-  // 悬挂臂与车架板（示意安装关系）
   for (const sz of [-1, 1]) {
     const armLink = box(ctx, wheelR * 1.1, 0.08, 0.12, baseMat);
     armLink.position.set(0, wheelR + wheelR * 0.55, sz * (width / 2 - 0.02));
@@ -403,7 +396,6 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
   chassis.position.y = wheelR * 2 + 0.42;
   root.add(chassis);
 
-  // 轮半径尺寸线（置于轮侧，圆心到地面）
   const dim = makeDimension(
     ctx,
     new THREE.Vector3(wheelR + 0.45, 0, -width / 2 - 0.15),
@@ -411,10 +403,9 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
   );
   root.add(dim.object, dim.anchor);
 
-  // 动画：车轮持续转动，电机轴按示意减速比高速转动
   let wheelAngle = 0;
   let shaftAngle = 0;
-  const animate: BuiltModule['animate'] = (_t, dt, playing) => {
+  const animate: BuiltModule["animate"] = (_t, dt, playing) => {
     if (playing) {
       wheelAngle += dt * 1.4;
       shaftAngle += dt * 1.4 * visRatio;
@@ -433,11 +424,11 @@ function buildDriveWheel(ctx: BuildContext, c: Record<string, number>): BuiltMod
 
 function buildModule(moduleKey: ModuleKey, ctx: BuildContext, c: Record<string, number>): BuiltModule {
   switch (moduleKey) {
-    case 'linear_axis':
+    case "linear_axis":
       return buildLinearAxis(ctx, c);
-    case 'rotary_joint':
+    case "rotary_joint":
       return buildRotaryJoint(ctx, c);
-    case 'drive_wheel':
+    case "drive_wheel":
       return buildDriveWheel(ctx, c);
   }
 }
@@ -453,57 +444,59 @@ interface SceneSession {
   resetView(): void;
 }
 
-const buttonStyle = (active: boolean): React.CSSProperties => ({
-  pointerEvents: 'auto',
-  padding: '8px 10px',
-  fontSize: 12,
-  lineHeight: '16px',
-  color: active ? 'hsl(var(--primary-foreground))' : 'hsl(var(--foreground))',
-  background: active ? ACCENT_CSS : 'hsl(var(--card) / .9)',
-  border: '1px solid hsl(var(--input))',
-  borderRadius: 6,
-  cursor: 'pointer',
-  backdropFilter: 'blur(4px)',
-});
-
 export default function ModuleScene({ moduleKey, configuration, instanceName, className }: ModuleSceneProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const labelRef = useRef<HTMLDivElement | null>(null);
   const sessionRef = useRef<SceneSession | null>(null);
   const [webglError, setWebglError] = useState<string | null>(null);
-  const [isPlaying, setIsPlaying] = useState(true);
+  const [isPlaying, setIsPlaying] = useState(() => !prefersReducedMotion());
   const [isWireframe, setIsWireframe] = useState(false);
+  const [readyKey, setReadyKey] = useState<string | null>(null);
+  const [hasInteracted, setHasInteracted] = useState(false);
+  const [justReset, setJustReset] = useState(false);
 
   const configKey = JSON.stringify(configuration ?? {});
+  const sceneKey = `${moduleKey}:${configKey}`;
+  const isReady = readyKey === sceneKey && !webglError;
+
+  const isPlayingRef = useRef(isPlaying);
+  const isWireframeRef = useRef(isWireframe);
+  useEffect(() => {
+    isPlayingRef.current = isPlaying;
+  }, [isPlaying]);
+  useEffect(() => {
+    isWireframeRef.current = isWireframe;
+  }, [isWireframe]);
 
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount) return;
+    let active = true;
 
-    const reducedMotion =
-      typeof window.matchMedia === 'function' &&
-      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-    // --- 渲染器（WebGL 失败时降级为文本提示） ---
     let renderer: THREE.WebGLRenderer;
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
     } catch {
-      setWebglError('当前浏览器或设备无法初始化 WebGL，三维示意预览不可用；参数与工程计算结果不受影响。');
-      return;
+      queueMicrotask(() => {
+        if (active) {
+          setWebglError("当前浏览器或设备无法初始化 WebGL，三维示意预览不可用；参数与工程计算结果不受影响。");
+        }
+      });
+      return () => {
+        active = false;
+      };
     }
-    setWebglError(null);
+
     renderer.setClearColor(BG_COLOR);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.domElement.style.display = 'block';
-    renderer.domElement.style.width = '100%';
-    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.display = "block";
+    renderer.domElement.style.width = "100%";
+    renderer.domElement.style.height = "100%";
     mount.appendChild(renderer.domElement);
 
-    // --- 场景 / 相机 / 控制器 ---
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(BG_COLOR);
     scene.fog = new THREE.Fog(BG_COLOR, 14, 30);
@@ -512,12 +505,16 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.autoRotate = false; // 自动旋转默认关闭
+    controls.autoRotate = false;
     controls.minDistance = 0.8;
     controls.maxDistance = 24;
     controls.maxPolarAngle = Math.PI * 0.52;
 
-    // --- 柔和光照 ---
+    const onControlStart = () => {
+      if (active) setHasInteracted(true);
+    };
+    controls.addEventListener("start", onControlStart);
+
     const ctx = createBuildContext();
     const hemi = new THREE.HemisphereLight(0xdfeaf5, 0x1a2230, 1.1);
     scene.add(hemi);
@@ -535,7 +532,6 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     rim.position.set(-6, 3, -5);
     scene.add(rim);
 
-    // --- 网格地面与接影平面 ---
     const grid = new THREE.GridHelper(24, 48, 0x737b89, 0x373d47);
     const gridMat = grid.material as THREE.Material;
     gridMat.transparent = true;
@@ -551,11 +547,10 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     shadowPlane.receiveShadow = true;
     scene.add(shadowPlane);
 
-    // --- 参数化模型 ---
     const built = buildModule(moduleKey, ctx, configuration ?? {});
+    for (const m of ctx.paintables) m.wireframe = isWireframeRef.current;
     scene.add(built.root);
 
-    // --- 相机初始机位（按包围球自适应） ---
     const bounds = new THREE.Box3().setFromObject(built.root);
     const sphere = bounds.getBoundingSphere(new THREE.Sphere());
     const homeTarget = sphere.center.clone().add(new THREE.Vector3(0, sphere.radius * 0.1, 0));
@@ -566,7 +561,6 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     controls.target.copy(homeTarget);
     controls.update();
 
-    // --- HTML 尺寸标签 ---
     const labelEl = labelRef.current;
     if (labelEl) labelEl.textContent = built.labelText;
     const proj = new THREE.Vector3();
@@ -575,15 +569,14 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
       built.labelAnchor.getWorldPosition(proj);
       proj.project(camera);
       if (proj.z > 1 || proj.z < -1) {
-        labelEl.style.display = 'none';
+        labelEl.style.display = "none";
         return;
       }
-      labelEl.style.display = 'block';
+      labelEl.style.display = "block";
       labelEl.style.left = `${(proj.x * 0.5 + 0.5) * mount.clientWidth}px`;
       labelEl.style.top = `${(-proj.y * 0.5 + 0.5) * mount.clientHeight}px`;
     };
 
-    // --- 尺寸自适应（ResizeObserver + 设备像素比上限） ---
     const resize = () => {
       const w = mount.clientWidth || 1;
       const h = mount.clientHeight || 1;
@@ -596,10 +589,10 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
     observer.observe(mount);
     resize();
 
-    // --- 动画循环（RAF） ---
-    let playing = !reducedMotion; // 尊重 reduced-motion：默认暂停
+    let playing = isPlayingRef.current;
     let motionTime = 0;
     let rafId = 0;
+    let firstFrameNotified = false;
     const clock = new THREE.Clock();
     const tick = () => {
       rafId = requestAnimationFrame(tick);
@@ -609,12 +602,14 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
       controls.update();
       updateLabel();
       renderer.render(scene, camera);
+      if (!firstFrameNotified && active) {
+        firstFrameNotified = true;
+        setWebglError(null);
+        setReadyKey(sceneKey);
+      }
     };
     tick();
 
-    // --- 控件会话 ---
-    setIsPlaying(playing);
-    setIsWireframe(false);
     sessionRef.current = {
       setPlaying(next) {
         playing = next;
@@ -629,10 +624,11 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
       },
     };
 
-    // --- 卸载：取消 RAF、断开观察器、释放全部 GPU 资源 ---
     return () => {
+      active = false;
       cancelAnimationFrame(rafId);
       observer.disconnect();
+      controls.removeEventListener("start", onControlStart);
       controls.dispose();
       sessionRef.current = null;
       for (const d of ctx.disposables) d.dispose();
@@ -657,109 +653,131 @@ export default function ModuleScene({ moduleKey, configuration, instanceName, cl
   };
   const resetView = () => {
     sessionRef.current?.resetView();
+    setJustReset(true);
+    window.setTimeout(() => setJustReset(false), 900);
   };
 
-  const title = `${MODULE_LABEL[moduleKey]}${instanceName ? ` · ${instanceName}` : ''}`;
+  const title = `${MODULE_LABEL[moduleKey]}${instanceName ? ` · ${instanceName}` : ""}`;
+  const specs = specLines(moduleKey, configuration ?? {});
 
   return (
     <div
-      className={className}
-      style={{
-        position: 'relative',
-        width: '100%',
-        minHeight: 320,
-        overflow: 'hidden',
-        background: BG_COLOR,
-      }}
+      className={cn("engineering-grid relative w-full min-h-[320px] overflow-hidden", className)}
+      style={{ backgroundColor: BG_COLOR }}
     >
       {webglError ? (
         <div
           role="alert"
-          style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            padding: 24,
-            textAlign: 'center',
-            color: '#9fb3c8',
-            fontSize: 14,
-            lineHeight: '22px',
-          }}
+          className="absolute inset-0 flex flex-col items-center justify-center gap-4 p-6 text-center"
         >
-          {webglError}
+          <div className="max-w-md space-y-3 rounded-xl border border-border/80 bg-card/90 p-5 shadow-lg">
+            <div className="mx-auto grid h-10 w-10 place-items-center rounded-lg border border-amber-400/35 bg-amber-500/12 text-amber-300">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="text-sm font-semibold text-foreground">{title}</div>
+            <p className="text-xs leading-5 text-muted-foreground">{webglError}</p>
+            <dl className="grid grid-cols-3 gap-2 border-t border-border/70 pt-3 text-left">
+              {specs.map((item) => (
+                <div key={item.label} className="min-w-0">
+                  <dt className="truncate text-[10px] text-muted-foreground">{item.label}</dt>
+                  <dd className="mono mt-0.5 truncate text-xs font-medium tabular-nums text-foreground">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </div>
       ) : (
         <>
-          <div ref={mountRef} style={{ position: 'absolute', inset: 0 }} />
+          <div ref={mountRef} className="absolute inset-0" />
+
+          {/* 加载占位层 */}
+          {!isReady && (
+            <div
+              role="status"
+              aria-label="正在初始化三维示意模型"
+              className="engineering-grid absolute inset-0 z-20 flex flex-col items-center justify-center gap-2.5 bg-[#101318]/92 backdrop-blur-[2px]"
+            >
+              <Loader2 className="h-6 w-6 animate-spin text-primary" />
+              <div className="text-xs font-medium text-foreground">{title}</div>
+              <p className="text-[11px] text-muted-foreground">正在构建参数化三维示意模型…</p>
+            </div>
+          )}
 
           {/* 跟随尺寸线的 HTML 标签 */}
           <div
             ref={labelRef}
+            className="mono pointer-events-none absolute left-0 top-0 hidden whitespace-nowrap rounded border border-primary/45 bg-background/85 px-2 py-0.5 text-[11px] leading-4 tabular-nums"
             style={{
-              position: 'absolute',
-              left: 0,
-              top: 0,
-              display: 'none',
-              transform: 'translate(-50%, -160%)',
-              pointerEvents: 'none',
-              padding: '2px 8px',
-              fontSize: 11,
-              lineHeight: '16px',
-              whiteSpace: 'nowrap',
+              transform: "translate(-50%, -160%)",
               color: ACCENT_CSS,
-              background: 'hsl(var(--background) / .85)',
-              border: '1px solid hsl(var(--primary) / .45)',
-              borderRadius: 4,
             }}
           />
 
-          {/* 信息面板 */}
-          <div
-            style={{
-              position: 'absolute',
-              left: 12,
-              top: 12,
-              pointerEvents: 'none',
-              padding: '6px 10px',
-              color: 'hsl(var(--foreground))',
-              maxWidth: 'calc(100% - 24px)',
-              background: 'hsl(var(--background) / .72)',
-              border: '1px solid rgba(148, 163, 184, 0.18)',
-              borderRadius: 6,
-              backdropFilter: 'blur(4px)',
-            }}
-          >
-            <div style={{ fontSize: 13, fontWeight: 600, color: ACCENT_CSS, marginBottom: 4, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{title}</div>
-            {specLines(moduleKey, configuration ?? {}).map((line) => (
-              <div key={line} style={{ fontSize: 11, lineHeight: '16px' }}>
-                {line}
-              </div>
-            ))}
-            <div style={{ fontSize: 11, lineHeight: '16px', color: 'hsl(var(--muted-foreground))', marginTop: 4 }}>
+          {/* 左上角规格信息面板 */}
+          <div className="pointer-events-none absolute left-3 top-3 z-10 max-w-[calc(100%-24px)] rounded-lg border border-slate-400/20 bg-background/80 px-3 py-2 text-foreground shadow-md backdrop-blur-md">
+            <div className="mb-1.5 truncate text-xs font-semibold text-primary">{title}</div>
+            <dl className="space-y-0.5 text-[11px] leading-4">
+              {specs.map((item) => (
+                <div key={item.label} className="flex items-baseline justify-between gap-4">
+                  <dt className="text-muted-foreground">{item.label}</dt>
+                  <dd className="mono font-medium tabular-nums text-foreground">{item.value}</dd>
+                </div>
+              ))}
+            </dl>
+            <div className="mt-1.5 border-t border-border/60 pt-1 text-[10px] text-muted-foreground">
               参数化示意模型 · 非制造级 CAD
             </div>
           </div>
 
-          {/* 控件：播放/暂停、复位视角、线框/实体 */}
+          {/* 左下角互动提示徽标 */}
           <div
-            style={{
-              position: 'absolute',
-              right: 12,
-              bottom: 12,
-              display: 'flex',
-              gap: 8,
-            }}
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute bottom-3 left-3 z-10 hidden items-center gap-1.5 rounded-full border border-slate-400/20 bg-background/75 px-2.5 py-1 text-[10px] text-muted-foreground backdrop-blur-md transition-opacity duration-300 sm:inline-flex",
+              hasInteracted ? "opacity-55" : "opacity-95",
+            )}
           >
-            <button type="button" onClick={togglePlay} aria-pressed={isPlaying} style={buttonStyle(false)}>
-              {isPlaying ? '暂停运动' : '播放运动'}
+            <Move3d className="h-3 w-3 shrink-0 text-primary" />
+            <span>左键旋转 · 滚轮缩放 · 右键平移</span>
+          </div>
+
+          {/* 右下角控件栏：播放/暂停、镜头复位、线框/实体 */}
+          <div className="absolute bottom-3 right-3 z-10 flex flex-wrap items-center justify-end gap-1.5">
+            <button
+              type="button"
+              onClick={togglePlay}
+              aria-pressed={isPlaying}
+              className="inline-flex items-center gap-1.5 rounded-md border border-input bg-card/90 px-2.5 py-1.5 text-xs font-medium text-foreground shadow-sm backdrop-blur-md transition-colors hover:border-primary/45 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {isPlaying ? <Pause className="h-3.5 w-3.5 text-primary" /> : <Play className="h-3.5 w-3.5 text-primary" />}
+              <span>{isPlaying ? "暂停运动" : "播放运动"}</span>
             </button>
-            <button type="button" onClick={resetView} style={buttonStyle(false)}>
-              复位视角
+            <button
+              type="button"
+              onClick={resetView}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                justReset
+                  ? "border-primary/50 bg-primary/20 text-primary"
+                  : "border-input bg-card/90 text-foreground hover:border-primary/45 hover:bg-card",
+              )}
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>复位视角</span>
             </button>
-            <button type="button" onClick={toggleWireframe} aria-pressed={isWireframe} style={buttonStyle(isWireframe)}>
-              {isWireframe ? '实体显示' : '线框显示'}
+            <button
+              type="button"
+              onClick={toggleWireframe}
+              aria-pressed={isWireframe}
+              className={cn(
+                "inline-flex items-center gap-1.5 rounded-md border px-2.5 py-1.5 text-xs font-medium shadow-sm backdrop-blur-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                isWireframe
+                  ? "border-primary bg-primary text-primary-foreground"
+                  : "border-input bg-card/90 text-foreground hover:border-primary/45 hover:bg-card",
+              )}
+            >
+              {isWireframe ? <Box className="h-3.5 w-3.5" /> : <Grid3x3 className="h-3.5 w-3.5" />}
+              <span>{isWireframe ? "实体显示" : "线框显示"}</span>
             </button>
           </div>
         </>

@@ -1,9 +1,28 @@
 import { useId, useState, type CSSProperties } from "react";
-import { ArrowUpRight, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { ArrowUpRight, Bookmark, ChevronDown, SlidersHorizontal, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { calculateScrewBacklash } from "@/lib/pmsm-feed-journey";
 import "./FocusedBench.css";
 import "./ServoBacklashLab.css";
+
+const BACKLASH_PRESETS = [
+  { label: "零间隙", um: 0 },
+  { label: "精密预紧", um: 5 },
+  { label: "常规丝杠", um: 10 },
+  { label: "磨损偏大", um: 25 },
+] as const;
+
+interface BacklashBaseline {
+  readonly backlashUm: number;
+  readonly leadMmPerRev: 5 | 10;
+  readonly deadbandUm: number;
+  readonly lostMotionDeg: number;
+}
+
+function fmtSigned(val: number, digits = 2): string {
+  const cleaned = Math.abs(val) < 10 ** -(digits + 1) ? 0 : val;
+  return `${cleaned > 0 ? "+" : ""}${cleaned.toFixed(digits)}`;
+}
 
 function BacklashDrawing({
   backlashUm,
@@ -191,6 +210,7 @@ function BacklashDrawing({
 export default function ServoBacklashLab({ onNext }: { onNext: () => void }) {
   const [backlashUm, setBacklashUm] = useState(10);
   const [leadMmPerRev, setLeadMmPerRev] = useState<5 | 10>(5);
+  const [pinned, setPinned] = useState<BacklashBaseline | null>(null);
   const sliderId = useId();
 
   const { deadbandUm, halfBandUm, lostMotionDeg, umPerDeg, caution, verdict } = calculateScrewBacklash(
@@ -198,14 +218,25 @@ export default function ServoBacklashLab({ onNext }: { onNext: () => void }) {
     leadMmPerRev,
   );
 
+  const isSameAsPinned =
+    pinned !== null &&
+    pinned.backlashUm === backlashUm &&
+    pinned.leadMmPerRev === leadMmPerRev;
+
+  const baselineChanges: string[] = [];
+  if (pinned && !isSameAsPinned) {
+    if (pinned.backlashUm !== backlashUm) baselineChanges.push(`轴向背隙 ${pinned.backlashUm} → ${backlashUm} μm`);
+    if (pinned.leadMmPerRev !== leadMmPerRev) baselineChanges.push(`丝杠导程 ${pinned.leadMmPerRev} → ${leadMmPerRev} mm/rev`);
+  }
+
   return (
     <section className="focused-bench servo-lab" aria-label="伺服与丝杠换向死区实验">
       <div className="focused-bench__intro">
         <p className="focused-bench__kicker">
-          伺服进给实验 <span>/</span> 换向死区
+          伺服进给实验 <span>/</span> 换向空程估算
         </p>
         <h2>换向时会差多少？</h2>
-        <p>拖动丝杠背隙，观察电机反向瞬间滑台滞后的轴向空程。</p>
+        <p>拖动丝杠背隙或切换工况预设，观察按本几何模型估算的反向空程与电机空转角。</p>
       </div>
 
       <BacklashDrawing backlashUm={backlashUm} leadMmPerRev={leadMmPerRev} lostMotionDeg={lostMotionDeg} />
@@ -232,16 +263,69 @@ export default function ServoBacklashLab({ onNext }: { onNext: () => void }) {
         />
         <div className="servo-lab__limits" aria-hidden="true">
           <span>0 μm</span>
+          <span>10 μm</span>
+          <span>20 μm</span>
           <span>30 μm</span>
         </div>
+
+        <div className="servo-lab__presets" role="group" aria-label="丝杠背隙工况预设与对照">
+          {BACKLASH_PRESETS.map((preset) => (
+            <button
+              key={preset.label}
+              type="button"
+              aria-pressed={backlashUm === preset.um}
+              onClick={() => setBacklashUm(preset.um)}
+            >
+              {preset.label} <span>{preset.um} μm</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            className="servo-lab__pin"
+            aria-pressed={isSameAsPinned}
+            onClick={() => setPinned({ backlashUm, leadMmPerRev, deadbandUm, lostMotionDeg })}
+          >
+            <Bookmark size={12} aria-hidden="true" /> {pinned ? (isSameAsPinned ? "已固定" : "更新对照") : "固定对照"}
+          </button>
+          {pinned && (
+            <button
+              type="button"
+              className="servo-lab__pin-clear"
+              aria-label="取消背隙对照"
+              onClick={() => setPinned(null)}
+            >
+              <X size={12} aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
         <div className="servo-lab__result" data-caution={caution}>
           <span className="servo-lab__status" role="status">
             {verdict}
           </span>
           <span>
-            估算换向死区 <b>{deadbandUm} μm</b> · 轴空转 <b>{lostMotionDeg.toFixed(2)}°</b>
+            按本几何模型估算换向空程 <b>{deadbandUm} μm</b> · 轴空转 <b>{lostMotionDeg.toFixed(2)}°</b>
           </span>
         </div>
+
+        {pinned && (
+          <div className="servo-lab__compare" role="region" aria-label="背隙工况对照差值">
+            <div className="servo-lab__compare-row">
+              <span>对照：{pinned.backlashUm} μm · {pinned.leadMmPerRev} mm/rev</span>
+              {isSameAsPinned ? (
+                <em>拖动背隙或切换导程查看 Δ 差值</em>
+              ) : (
+                <span className="servo-lab__compare-deltas">
+                  Δ空程 <b>{fmtSigned(deadbandUm - pinned.deadbandUm, 0)} μm</b> · Δ空转{" "}
+                  <b>{fmtSigned(lostMotionDeg - pinned.lostMotionDeg, 2)}°</b>
+                </span>
+              )}
+            </div>
+            {baselineChanges.length > 0 && (
+              <p>{baselineChanges.length === 1 ? `唯一改变变量：${baselineChanges[0]}` : `变更条件：${baselineChanges.join("；")}`}</p>
+            )}
+          </div>
+        )}
       </div>
 
       <div className="focused-bench__actions">

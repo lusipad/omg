@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { CONTOUR_REF, mountContourMotors, resolveContourAxes, resolveContourMount, setContourProgram } from "../contracts/cnc-contour";
+import { CONTOUR_REF, mountContourMotors, resolveContourAxes, resolveContourMount, resolveIndependentContourAxes, setContourProgram } from "../contracts/cnc-contour";
 import { parseFactoryLayout, replaceFactoryResourcePackage, upsertFactoryLayout } from "../contracts/factory";
 import { buildServoMotor, installMotorOnFactoryAxis } from "../contracts/motor-assembly";
 import { emptyWorkspace, installPackage, parseWorkspace } from "../contracts/twin-simulation";
@@ -86,6 +86,11 @@ describe("真实槽位上的三轴电机装配", () => {
     expect(() => mountContourMotors(ws, layout, "m1", packageKey(motor), legacyRoot.revision)).toThrow(/不同内容/);
     const single = installMotorOnFactoryAxis(ws, layout, "m1", "u", packageKey(motor), "仅X");
     expect(() => resolveContourAxes(single.workspace, single.layout, "m1")).toThrow(/不一致/);
+    expect(() => resolveIndependentContourAxes(single.workspace, single.layout, "m1")).toThrow(/组装电机/);
+    const full = mountContourMotors(ws, layout, "m1", packageKey(motor), "三轴");
+    const incompatible = parseDevicePackage({ ...full.workspace.packages.find(pkg => packageKey(pkg) === full.layout.resources[0].packageKey),
+      revision: "接口不兼容", axisPorts: [px, py, { ...pz, fit: "另一法兰" }] });
+    expect(() => resolveIndependentContourAxes(installPackage(full.workspace, incompatible), layoutFor(incompatible), "m1")).toThrow(/配合接口/);
     const withPort = (change: Partial<MotorAxisPort>) => parseDevicePackage({ ...root, revision: "试验", axisPorts: [px, { ...py, ...change }, pz] });
     for (const [bad, reason] of [[withPort({ path: px.path }), /独立/], [withPort({ path: [...px.path, "shaft-slot"] }), /独立/],
       [withPort({ motorSlot: "wire" }), /缺少电机安装槽/], [withPort({ fit: "其它接口" }), /配合/],

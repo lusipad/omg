@@ -1,6 +1,7 @@
 import { Matrix4, Quaternion, Vector3 } from "three";
 import { frameToMatrixMm, solveArticulatedAssembly } from "./articulated-kinematics";
 import type { MechanicalAssembly } from "./mechanical-assembly";
+import { machinedInertia } from "./machined-inertia";
 import { classifyMotorAtomRole } from "./motor-from-zero";
 import { estimatePackagePhysicsMassKg } from "./mujoco-compiler";
 import { primitiveBoundingBoxMm, type PrimitivePartSpec } from "./primitive-parts";
@@ -77,6 +78,7 @@ export interface AssemblyCaliperMeasurement {
 export interface AssemblyEngineeringAnalysis {
   readonly totalMassKg: number;
   readonly comMm: readonly [number, number, number];
+  readonly machinedNodePaths?: readonly string[];
   readonly joints: readonly JointEnvelopeReport[];
   readonly interferences: readonly InterferencePair[];
 }
@@ -89,7 +91,13 @@ function primitiveLocalRotationalInertiaKgM2(
   spec: PrimitivePartSpec | undefined,
   massKg: number,
   uLocal: Vector3,
+  tensor?: ReturnType<typeof machinedInertia>["inertiaKgM2"],
 ): number {
+  if (tensor) {
+    const [xx, yy, zz, xy, xz, yz] = tensor;
+    const { x, y, z } = uLocal;
+    return xx * x * x + yy * y * y + zz * z * z + 2 * (xy * x * y + xz * x * z + yz * y * z);
+  }
   if (!spec) {
     // Equivalent 40 mm cube fallback
     return (massKg * 2 * 0.04 * 0.04) / 12;
@@ -608,19 +616,23 @@ export function analyzeAssemblyEngineering(
   let comY = 0;
   let comZ = 0;
   const massByPath = new Map<string, number>();
+  const cuts = new Map<string, ReturnType<typeof machinedInertia>>();
 
   for (const sNode of solvedNominal.nodes) {
     const pkg = sNode.pkg ?? pkgByKey.get(sNode.packageKey);
-    const m = estimatePackagePhysicsMassKg(pkg);
+    const cut = pkg?.machined && machinedInertia(pkg.machined);
+    if (cut) cuts.set(sNode.path, cut);
+    const m = cut?.massKg ?? estimatePackagePhysicsMassKg(pkg);
+    const pos = cut ? new Vector3(...cut.centerMm).applyMatrix4(sNode.assembledMatrix).toArray() : sNode.assembledPosMm;
     massByPath.set(sNode.path, m);
     totalMassKg += m;
-    comX += m * sNode.assembledPosMm[0];
-    comY += m * sNode.assembledPosMm[1];
-    comZ += m * sNode.assembledPosMm[2];
+    comX += m * pos[0];
+    comY += m * pos[1];
+    comZ += m * pos[2];
   }
 
-  const safeTotalMass = Math.max(0.001, totalMassKg);
-  const comMm: [number, number, number] = [
+  const safeTotalMass = cuts.size ? totalMassKg : Math.max(0.001, totalMassKg);
+  const comMm: [number, number, number] = cuts.size ? [comX / safeTotalMass, comY / safeTotalMass, comZ / safeTotalMass] : [
     Number((comX / safeTotalMass).toFixed(2)),
     Number((comY / safeTotalMass).toFixed(2)),
     Number((comZ / safeTotalMass).toFixed(2)),
@@ -645,6 +657,7 @@ export function analyzeAssemblyEngineering(
     for (const p of subtreePaths) {
       carriedMassKg += massByPath.get(p) ?? 0;
     }
+    const reportedMassKg = subtreePaths.some(path => cuts.has(path)) ? carriedMassKg : Number(carriedMassKg.toFixed(3));
 
     // Find coupled screw (if any) or parent/sibling motor associated with this joint
     let coupledScrewNodeId: string | null = null;
@@ -758,7 +771,7 @@ export function analyzeAssemblyEngineering(
         range: sNode.joint.range,
         unit: "mm",
         carriedNodeIds: subtreePaths,
-        carriedMassKg: Number(carriedMassKg.toFixed(3)),
+        carriedMassKg: reportedMassKg,
         coupledScrewNodeId,
         screwLeadMmPerRev,
         minReflectedInertiaKgM2: reflectedJ,
@@ -794,7 +807,8 @@ export function analyzeAssemblyEngineering(
           if (!subNode) continue;
           const m = massByPath.get(subPath) ?? 0;
           const subPkg = subNode.pkg ?? pkgByKey.get(subNode.packageKey);
-          const subPosM = new Vector3().setFromMatrixPosition(subNode.assembledMatrix).multiplyScalar(0.001);
+          const cut = cuts.get(subPath);
+          const subPosM = new Vector3().fromArray(cut?.centerMm ?? [0, 0, 0]).applyMatrix4(subNode.assembledMatrix).multiplyScalar(0.001);
           const subRot = new Quaternion().setFromRotationMatrix(subNode.assembledMatrix);
 
           // Vector from joint axis origin to body COM in meters
@@ -805,7 +819,7 @@ export function analyzeAssemblyEngineering(
 
           // Intrinsic rotational inertia about joint axis expressed in body-local coordinates
           const axisInBodyLocal = jAxisWorld.clone().applyQuaternion(subRot.clone().invert()).normalize();
-          const iIntrinsic = primitiveLocalRotationalInertiaKgM2(subPkg?.primitive, m, axisInBodyLocal);
+          const iIntrinsic = primitiveLocalRotationalInertiaKgM2(subPkg?.primitive, m, axisInBodyLocal, cut?.inertiaKgM2);
 
           configJ += iIntrinsic + m * perpSq;
 
@@ -842,7 +856,7 @@ export function analyzeAssemblyEngineering(
         range: sNode.joint.range,
         unit: "deg",
         carriedNodeIds: subtreePaths,
-        carriedMassKg: Number(carriedMassKg.toFixed(3)),
+        carriedMassKg: reportedMassKg,
         coupledScrewNodeId: null,
         screwLeadMmPerRev: null,
         minReflectedInertiaKgM2: minJ,
@@ -860,7 +874,8 @@ export function analyzeAssemblyEngineering(
 
   const interferences = detectAssemblyInterferences(ws, assembly, commands);
   return {
-    totalMassKg: Number(totalMassKg.toFixed(3)),
+    totalMassKg: cuts.size ? totalMassKg : Number(totalMassKg.toFixed(3)),
+    ...(cuts.size && { machinedNodePaths: [...cuts.keys()] }),
     comMm,
     joints,
     interferences,

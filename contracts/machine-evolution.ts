@@ -4,6 +4,7 @@ import {
   solveArticulatedAssembly,
   type ArticulatedSolveResult,
 } from "./articulated-kinematics";
+import { deviceCompositionClosure, getDeviceParts } from "./device-composition";
 import { createFeedbackStockPlayback, type MiloStockState } from "./milo-stock";
 import type { MiloVec3 } from "./milo-motion";
 import { mechanicalSubassembly, parseMechanicalAssembly, type MechanicalAssembly } from "./mechanical-assembly";
@@ -12,6 +13,7 @@ import {
   createChallengeSolution,
   createZeroBlankSandbox,
   matingInputAndExplode,
+  pickUniqueRevision,
   placeRootBlockInSandbox,
   SANDBOX_BLOCKS,
   snapBlockOntoAssembly,
@@ -27,20 +29,6 @@ import { emptyWorkspace, installPackage, parseWorkspace, type TwinWorkspace } fr
 
 const Q_ID: [number, number, number, number] = [1, 0, 0, 0];
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
-
-function pickUniquePkg(existing: readonly DevicePackage[], candidate: DevicePackage): DevicePackage {
-  const byKey = new Map(existing.map((p) => [packageKey(p), p]));
-  const first = byKey.get(packageKey(candidate));
-  if (!first) return candidate;
-  if (JSON.stringify(first) === JSON.stringify(candidate)) return first;
-  for (let i = 2; i <= 128; i++) {
-    const bumped = parseDevicePackage({ ...candidate, revision: `${candidate.revision}-${i}` });
-    const hit = byKey.get(packageKey(bumped));
-    if (!hit) return bumped;
-    if (JSON.stringify(hit) === JSON.stringify(bumped)) return hit;
-  }
-  return candidate;
-}
 
 // ==========================================
 // 1. 旗舰原理展馆展品（C型立柱铣床 / 双柱龙门铣床 / 同源机械臂）
@@ -495,7 +483,8 @@ export function estimatePartMassAndCost(pkg: DevicePackage | undefined): { massK
   }
 
   return {
-    massKg: Number((paramMass ?? clamp((volCm3 * densityGcm3) / 1000, 0.15, 65)).toFixed(2)),
+    massKg: pkg?.machined && paramMass !== undefined ? paramMass
+      : Number((paramMass ?? clamp((volCm3 * densityGcm3) / 1000, 0.15, 65)).toFixed(2)),
     costCny: Math.round(costCny),
   };
 }
@@ -1434,6 +1423,7 @@ export function snapModuleOntoAssembly(
   moduleData: { workspace: TwinWorkspace; assembly: MechanicalAssembly },
   parentNodeId: string,
   parentMountId: string,
+  projectPackages?: readonly DevicePackage[],
 ): { workspace: TwinWorkspace; assembly: MechanicalAssembly; addedRootId: string; outputNodeId: string } {
   const parentNode = assembly.nodes.find((n) => n.id === parentNodeId);
   if (!parentNode) throw new Error(`找不到父装配节点：${parentNodeId}`);
@@ -1480,9 +1470,11 @@ export function snapModuleOntoAssembly(
   const flipWheelOutwardToNegY = parentMountId.startsWith("neg_y");
 
   const pkgKeyMap = new Map<string, string>();
+  const childKeys: string[] = [];
   for (const mn of modAsm.nodes) {
     const origPkg = modPkgs.get(mn.packageKey);
     if (!origPkg) continue;
+    for (const part of getDeviceParts(origPkg)) childKeys.push(part.packageKey);
     let candidate = origPkg;
     if (mn.id === modRoot.id && origPkg.mechanics?.kind === "part") {
       const bounds = origPkg.primitive ? primitiveBoundingBoxMm(origPkg.primitive) : ([80, 80, 20] as const);
@@ -1515,12 +1507,13 @@ export function snapModuleOntoAssembly(
         },
       });
     }
-    const installed = pickUniquePkg(nextWs.packages, candidate);
-    if (!nextWs.packages.some((p) => packageKey(p) === packageKey(installed))) {
-      nextWs = installPackage(nextWs, installed);
-    }
+    const installed = pickUniqueRevision(nextWs.packages, candidate, projectPackages);
+    nextWs = installPackage(nextWs, installed);
     pkgKeyMap.set(mn.packageKey, packageKey(installed));
   }
+  // 挂载面可能改变直接件的修订，内部子件仍按封装时的修订安装。
+  const { packages } = deviceCompositionClosure(moduleData.workspace.packages, childKeys);
+  nextWs = packages.reduce(installPackage, nextWs);
 
   const graftedNodes: MechanicalAssembly["nodes"][number][] = modAsm.nodes.map((mn) => {
     const newId = idMap.get(mn.id)!;
@@ -1626,11 +1619,8 @@ export function encapsulateUserModule(
   assembly: MechanicalAssembly,
   customName: string,
 ): CustomModuleRecord {
-  const needed = new Set(assembly.nodes.map((n) => n.packageKey));
-  let modWs = emptyWorkspace();
-  for (const p of ws.packages) {
-    if (needed.has(packageKey(p))) modWs = installPackage(modWs, p);
-  }
+  const { packages } = deviceCompositionClosure(ws.packages, assembly.nodes.map((n) => n.packageKey));
+  const modWs = packages.reduce(installPackage, emptyWorkspace());
   const cleanName = customName.trim() || assembly.name;
   customModuleSeq += 1;
   const cleanAsm = parseMechanicalAssembly({
@@ -1638,14 +1628,13 @@ export function encapsulateUserModule(
     id: `custom_mod_${Date.now()}_${customModuleSeq}`.slice(0, 64),
     name: cleanName,
   });
-  modWs = { ...modWs, mechanisms: [cleanAsm] };
-
+  for (const node of cleanAsm.nodes) delete node.materialId;
   return {
     id: cleanAsm.id,
     name: `📦 ${cleanName}`,
     subtitle: `自定义封装模块 · 共 ${cleanAsm.nodes.length} 个零件`,
     nodeCount: cleanAsm.nodes.length,
-    workspace: modWs,
+    workspace: { ...modWs, mechanisms: [cleanAsm] },
     assembly: cleanAsm,
   };
 }

@@ -3,8 +3,8 @@
 The OpenModelica back end performs flattening, index reduction, alias elimination and
 the symbolic solution of the small linear system. We keep its generated assignment
 bodies, changing only their runtime storage/diagnostic ABI for freestanding wasm.
-The compiled equations must be continuous and fully scalarized. The tracking
-model accepts one audited time-varying position input.
+The compiled equations must be continuous and fully scalarized. Tracking models
+accept a position command and, for machining, a force and cumulative mass loss.
 """
 import argparse
 from dataclasses import dataclass
@@ -41,6 +41,7 @@ class WebModel:
     state_count: int = 2
     step_us: int = 50
     reference: str | None = None
+    loaded: bool = False
 
 
 MODELS = {
@@ -68,6 +69,10 @@ MODELS["contour"] = WebModel("GouyuanContour.TrackingAxis", "contour-library.jso
                              MODELS["motor"].flags, MODELS["motor"].parameters[1:], MODELS["motor"].outputs,
                              "contour-axis.wasm", "contour-axis.json", ("Gouyuan.mo", "GouyuanMotor.mo"),
                              state_count=3, step_us=25, reference="referenceMm")
+MODELS["cut_feed"] = WebModel("GouyuanCutFeed.TrackingAxis", "cut-feed-library.json", "CutFeedWeb",
+                              MODELS["contour"].flags, MODELS["contour"].parameters, MODELS["contour"].outputs,
+                              "cut-feed-axis.wasm", "cut-feed-axis.json", (*MODELS["contour"].dependencies, "GouyuanContour.mo"),
+                              state_count=3, step_us=25, reference="referenceMm", loaded=True)
 MODELS["feed_tracking"] = WebModel("GouyuanFeedTracking.TrackingFeedAxis", "feed-tracking-library.json", "FeedTrackingWeb",
                                    MODELS["feed"].flags, MODELS["feed"].parameters[1:], MODELS["feed"].outputs,
                                    "feed-tracking-axis.wasm", "feed-tracking-axis.json", ("Gouyuan.mo",),
@@ -100,24 +105,26 @@ def emit_kernel(directory, model, assembly):
     unsupported = ("numberOfEventIndicators", "numberOfTimeEvents", "numberOfExternalObjects", "numberOfFunctions")
     if any(description.get(key) != "0" for key in unsupported):
         raise ValueError("The web integrator requires continuous scalar equations without events or external objects.")
-    if description.get("numberOfInputVariables") != str(int(bool(model.reference))):
+    inputs = {model.reference: "mm"} if model.reference else {}
+    if model.loaded:
+        inputs.update(forceN="N", removedMassKg="kg")
+    if description.get("numberOfInputVariables") != str(len(inputs)) or assembly.get("inputs", {}) != inputs:
         raise ValueError("Unexpected number of external inputs.")
     variables = info["variables"]
     scalars = {v.get("name"): v for v in description.findall(".//ScalarVariable")}
-    input_slot = None
-    if model.reference:
-        name = model.reference
-        if (assembly.get("inputs") != {name: "mm"} or scalars[name].get("causality") != "input"
-                or scalars[name][0].get("unit") != "mm" or variables[name]["type"] != "Real"):
-            raise ValueError("Expected a single millimetre reference input.")
+    input_slots = {}
+    for name, unit in inputs.items():
+        if (scalars[name].get("causality") != "input" or scalars[name][0].get("unit") != unit
+                or variables[name]["type"] != "Real"):
+            raise ValueError("Expected a Real input in " + unit + ": " + name)
         # OMC's JSON index for a top-level input addresses inputVars. Its actual
         # realVars slot is set by the native input function and can differ.
         binding = (r"realVars\[data->simulationInfo->realVarsIndex\[(\d+)\]\] /\* " + re.escape(name)
-                   + r" variable \*/\) = data->simulationInfo->inputVars\[0\];")
+                   + rf" variable \*/\) = data->simulationInfo->inputVars\[{variables[name]['index']}\];")
         matches = re.findall(binding, (directory / (prefix + ".c")).read_text())
         if len(matches) != 1:
             raise ValueError("Cannot identify the native storage of " + name)
-        input_slot = int(matches[0])
+        input_slots[name] = int(matches[0])
     output_units = assembly["outputs"]
     if set(output_units) != set(model.outputs):
         raise ValueError("Registry and WASM output ports differ for " + model.name)
@@ -165,9 +172,7 @@ def emit_kernel(directory, model, assembly):
             code[int(match[1])] = match[2]
 
     schedule = {"parameter": [], "regular": []}
-    visited = set(states) | set(model.parameters)
-    if model.reference:
-        visited.add(model.reference)
+    visited = set(states) | set(model.parameters) | set(inputs)
     constants = {}
 
     def require(name, active):
@@ -222,7 +227,7 @@ def emit_kernel(directory, model, assembly):
         schedule["check_initial"] = checks
 
     def storage_index(name):
-        return input_slot if name == model.reference else variables[name]["index"]
+        return input_slots.get(name, variables[name]["index"])
 
     def slot(name):
         variable = variables[name]
@@ -269,8 +274,8 @@ def emit_kernel(directory, model, assembly):
         if not math.isfinite(value):
             raise ValueError("Non-finite initial state: " + name)
         pieces.append(f"  {slot(name)} = {value!r};")
-    if model.reference:
-        pieces.append(f"  {slot(model.reference)} = 0.0;")
+    for name in inputs:
+        pieces.append(f"  {slot(name)} = 0.0;")
     pieces.append("  parameter();")
     if "check_initial" in schedule:
         pieces.append("  check_initial();")
@@ -282,6 +287,9 @@ def emit_kernel(directory, model, assembly):
                "static const int derivative_index[] = {" + ",".join(str(variables[n]["index"]) for n in derivatives) + "};"]
     if model.reference:
         pieces.append(f"#define REFERENCE_MM {slot(model.reference)}")
+    if model.loaded:
+        pieces += [f"#define FORCE_N {slot('forceN')}", f"#define REMOVED_MASS_KG {slot('removedMassKg')}",
+                   f"#define TABLE_MASS_KG {slot('tableMassKg')}"]
     return "\n".join(pieces) + "\n", states
 
 
@@ -312,12 +320,17 @@ def build(model, omc, clang, linker, check):
         equations, states = emit_kernel(work, model, library["assembly"])
         (work / "model-equations.h").write_text(equations)
         wrapper = Path(__file__).with_name("wasm-integrator.c")
-        entry = Path(__file__).with_name("wasm-reference-integrator.c") if model.reference else wrapper
+        reference_wrapper = wrapper.with_name("wasm-reference-integrator.c")
+        entry = reference_wrapper if model.reference else wrapper
+        if model.loaded:
+            entry = wrapper.with_name("wasm-cut-feed-integrator.c")
         options = ["-O2", "--target=wasm32-unknown-unknown", "-ffreestanding", "-nostdlib",
                    "-fno-math-errno", "-ffp-contract=off", "-fno-ident", f"-fuse-ld={linker}",
                    "-Wl,--no-entry", "-Wl,--strip-all", "-Wl,--initial-memory=131072", "-Wl,--max-memory=131072"]
         step_name = "stepReference" if model.reference else "step"
         options += ["-Wl,--export=" + n for n in ["reset", step_name, *model.outputs]]
+        if model.loaded:
+            options.append("-Wl,--export=stepLoaded")
         subprocess.run([clang, *options, "-I", str(work), str(entry), "-o", model.wasm], cwd=work, check=True)
         wasm = (work / model.wasm).read_bytes()
     manifest = {"model": library["assembly"]["id"], "version": library["version"], "msl": version,
@@ -335,8 +348,11 @@ def build(model, omc, clang, linker, check):
         manifest["substepPolicySha256"] = digest((ROOT / "contracts/motor-integration.mjs").read_bytes())
     if model.reference:
         manifest["inputs"] = library["assembly"]["inputs"]
-        manifest["referenceIntegratorSha256"] = digest(entry.read_bytes())
+        manifest["referenceIntegratorSha256"] = digest(reference_wrapper.read_bytes())
         manifest["integrator"]["inputHold"] = "linear"
+    if model.loaded:
+        manifest["loadIntegratorSha256"] = digest(entry.read_bytes())
+        manifest["integrator"]["loadHold"] = "constant"
     for filename, content in [(model.wasm, wasm), (model.manifest, (json.dumps(manifest, indent=2) + "\n").encode())]:
         output = MODEL_DIR / "runtime" / filename
         if check:

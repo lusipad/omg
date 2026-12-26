@@ -88,7 +88,7 @@ export default function MotorAssemblyForm({ workspace, initialPartKey, preferred
           const r = ratings?.[key];
           return r ? [`${r.label} ${ratingValue(r)}`] : [];
         }).join(" · ");
-        return <div key={kind} className="min-w-0">
+        return <div key={kind} className="surface-inset min-w-0 p-3">
           <label className="block"><span className="field-label">{names[kind]}{kind === "bearing" ? " × 2" : ""}</span>
             <select className={selectClass} aria-label={names[kind] + "型号"} value={part ? packageKey(part) : ""} disabled={!options(kind).length}
               onChange={e => edit({ [kind]: e.target.value })}>
@@ -96,7 +96,7 @@ export default function MotorAssemblyForm({ workspace, initialPartKey, preferred
               {options(kind).map(p => <option key={packageKey(p)} value={packageKey(p)}>{p.model} · {p.revision} · {p.manufacturer}</option>)}
             </select>
           </label>
-          {!!detail && <p className="mt-1 break-words text-xs leading-5 text-muted-foreground">{detail}</p>}
+          {!!detail && <p className="mt-2 break-words text-xs leading-5 text-muted-foreground">{detail}</p>}
         </div>;
       })}
     </div>

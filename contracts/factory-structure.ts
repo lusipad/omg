@@ -1,5 +1,6 @@
 import { parseFactoryLayout, type FactoryLayout } from "./factory";
 import { deviceCompositionClosure, rollupDeviceParts } from "./device-composition";
+import { resolveMachining } from "./machining";
 import { packageKey } from "./twin-device";
 import { emptyWorkspace, installDeviceDependencies, type TwinWorkspace } from "./twin-simulation";
 
@@ -10,9 +11,20 @@ export function factoryStructureRoots(layout: FactoryLayout) {
   }));
 }
 
+/** 工艺件随工厂一起转移，机床本体的用量仍只按安装实例汇总。 */
+export function factoryPackageKeys(workspace: TwinWorkspace, layout: FactoryLayout) {
+  const keys = layout.resources.map(resource => resource.packageKey);
+  for (const { machining } of layout.resources) {
+    if (!machining) continue;
+    resolveMachining(workspace, machining);
+    keys.push(machining.toolKey, machining.stockKey);
+  }
+  return keys;
+}
+
 export function factoryStructureSnapshot(workspace: TwinWorkspace, layout: FactoryLayout) {
   const roots = factoryStructureRoots(layout);
-  const { packages } = deviceCompositionClosure(workspace.packages, roots.map(root => root.packageKey));
+  const { packages } = deviceCompositionClosure(workspace.packages, factoryPackageKeys(workspace, layout));
   const referenced = new Set(layout.resources.map(r => r.materialId).filter(Boolean));
   const materials = workspace.catalog?.materials.filter(row => referenced.has(row.id)) ?? [];
   const snapshot: TwinWorkspace = { ...emptyWorkspace(), packages, factories: [layout],

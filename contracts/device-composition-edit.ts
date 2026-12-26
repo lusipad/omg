@@ -57,15 +57,15 @@ function rebindSlot(parent: DevicePackage, slot: string, key: string): DevicePac
     part.id === slot ? { ...part, packageKey: key } : part) } };
 }
 
-type CompositionEdit = { path: readonly string[]; composition: DeviceComposition };
-type EditNode = { original: DevicePackage; children: Map<string, EditNode>; composition?: DeviceComposition };
+type CompositionEdit = { path: readonly string[]; composition: DeviceComposition; axisPorts?: DevicePackage["axisPorts"] };
+type EditNode = { original: DevicePackage; children: Map<string, EditNode>; composition?: DeviceComposition; axisPorts?: DevicePackage["axisPorts"] };
 
 /** Copy each affected occurrence once, including the common ancestors of several edited slots. */
 export function deriveDeviceCompositions(workspace: TwinWorkspace, rootKey: string, edits: readonly CompositionEdit[],
   rootRevision: string, additions: readonly DevicePackage[] = [], rootPorts?: Pick<DevicePackage, "axisPorts" | "contour">) {
   const [root] = compositionPath(workspace.packages, rootKey, []);
   const tree: EditNode = { original: root, children: new Map() };
-  for (const { path, composition } of edits) {
+  for (const { path, composition, axisPorts } of edits) {
     const trail = compositionPath(workspace.packages, rootKey, path);
     let node = tree;
     for (const [i, slot] of path.entries()) {
@@ -77,6 +77,7 @@ export function deriveDeviceCompositions(workspace: TwinWorkspace, rootKey: stri
     if (node.composition || node.children.size) throw new Error("组成编辑路径重复或包含另一条编辑路径。");
     if (node.original.mechanics?.kind === "assembly") throw new Error("此层的槽位来自机械安装点，请通过“安装点与关节”编辑这一层。");
     node.composition = composition;
+    node.axisPorts = axisPorts;
   }
   const revision = rootRevision.trim();
   if (!revision || revision.length > 160 || revision === root.revision) throw new Error("请为根设备填写与原修订不同的新修订号，最多 160 个字符。");
@@ -94,6 +95,7 @@ export function deriveDeviceCompositions(workspace: TwinWorkspace, rootKey: stri
   function derive(node: EditNode): string {
     const previous = node.original;
     let contents = node.composition ? { ...previous, composition: node.composition } : previous;
+    if (node.axisPorts) contents = { ...contents, axisPorts: node.axisPorts };
     for (const [slot, child] of node.children) contents = rebindSlot(contents, slot, derive(child));
     if (node === tree && rootPorts) contents = { ...contents, ...rootPorts };
     let counter = 1;

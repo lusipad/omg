@@ -1,10 +1,29 @@
 import { useId, useState, type CSSProperties } from "react";
-import { ArrowRight, ChevronDown, DraftingCompass, Image, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, Bookmark, ChevronDown, DraftingCompass, Image, SlidersHorizontal, X } from "lucide-react";
 import { calculateRoverIncline, roverModel } from "@/lib/rover-incline";
 import "./FocusedBench.css";
 import "./RoverInclineLab.css";
 
 const { massKg, gravity, torqueNm, radiusM } = roverModel;
+
+const SURFACE_PRESETS = [
+  { label: "湿滑泥坡", mu: 0.3 },
+  { label: "干燥碎石", mu: 0.45 },
+  { label: "橡胶抓地", mu: 1.0 },
+] as const;
+
+interface RoverBaseline {
+  readonly angle: number;
+  readonly driven: number;
+  readonly mu: number;
+  readonly reserveN: number;
+  readonly criticalDeg: number | null;
+}
+
+function fmtSigned(val: number, digits = 2): string {
+  const cleaned = Math.abs(val) < 10 ** -(digits + 1) ? 0 : val;
+  return `${cleaned > 0 ? "+" : ""}${cleaned.toFixed(digits)}`;
+}
 
 function Wheel({ x, driven }: { x: number; driven: boolean }) {
   return (
@@ -109,10 +128,24 @@ export default function RoverInclineLab({ onNext }: { onNext: (drivenWheels: num
   const [diagram, setDiagram] = useState(false);
   const [driven, setDriven] = useState(4);
   const [mu, setMu] = useState(0.45);
+  const [pinned, setPinned] = useState<RoverBaseline | null>(null);
   const slopeId = useId();
   const { loadN, frictionN, motorN, availableN, reserveN, criticalDeg } = calculateRoverIncline(angle, driven, mu);
   const reserveText = reserveN !== 0 && Math.abs(reserveN) < 0.1 ? reserveN.toPrecision(2) : reserveN.toFixed(2);
   const verdict = driven === 0 ? "无驱动力" : reserveN < 0 ? "牵引力不足" : reserveN <= loadN * 0.05 ? "接近牵引极限" : "牵引力充足";
+
+  const isSameAsPinned =
+    pinned !== null &&
+    pinned.angle === angle &&
+    pinned.driven === driven &&
+    Math.abs(pinned.mu - mu) < 1e-6;
+
+  const baselineChanges: string[] = [];
+  if (pinned && !isSameAsPinned) {
+    if (pinned.angle !== angle) baselineChanges.push(`坡度 ${pinned.angle}° → ${angle}°`);
+    if (Math.abs(pinned.mu - mu) >= 1e-6) baselineChanges.push(`静摩擦 μ ${pinned.mu.toFixed(2)} → ${mu.toFixed(2)}`);
+    if (pinned.driven !== driven) baselineChanges.push(`驱动轮 ${pinned.driven} → ${driven} 轮`);
+  }
 
   return (
     <section className="rover-lab" aria-label="爬坡车牵引实验">
@@ -120,7 +153,7 @@ export default function RoverInclineLab({ onNext }: { onNext: (drivenWheels: num
         <div className="rover-lab__intro">
           <p className="rover-lab__subject"><span className="studio-stripes" /> 爬坡车实验 <span>/</span> 静力估算</p>
           <h2>这台车能爬多陡？</h2>
-          <p className="rover-lab__prompt">调节坡度，找出牵引力刚好不够的那一刻。</p>
+          <p className="rover-lab__prompt">调节坡度或路面摩擦，找出牵引力刚好不够的那一刻。</p>
         </div>
         <div className="rover-lab__scene">
           {diagram ? <InclineDrawing angle={angle} driven={driven} /> : <>
@@ -140,10 +173,63 @@ export default function RoverInclineLab({ onNext }: { onNext: (drivenWheels: num
           <input id={slopeId} className="focused-slider" type="range" min="0" max="35" step="1" value={angle} aria-valuetext={`${angle} 度`}
             style={{ "--fill": `${angle / 35 * 100}%` } as CSSProperties} onChange={(e) => setAngle(Number(e.target.value))} />
           <div className="rover-lab__limits" aria-hidden="true">{[0, 5, 10, 15, 20, 25, 30, 35].map(tick => <span key={tick}>{tick}°</span>)}</div>
+
+          <div className="rover-lab__presets" role="group" aria-label="路面静摩擦预设与对照">
+            {SURFACE_PRESETS.map((preset) => (
+              <button
+                key={preset.label}
+                type="button"
+                aria-pressed={Math.abs(mu - preset.mu) < 0.005}
+                onClick={() => setMu(preset.mu)}
+              >
+                {preset.label} <span>μ={preset.mu.toFixed(2)}</span>
+              </button>
+            ))}
+            <button
+              type="button"
+              className="rover-lab__pin"
+              aria-pressed={isSameAsPinned}
+              onClick={() => setPinned({ angle, driven, mu, reserveN, criticalDeg })}
+            >
+              <Bookmark size={12} aria-hidden="true" /> {pinned ? (isSameAsPinned ? "已固定" : "更新对照") : "固定对照"}
+            </button>
+            {pinned && (
+              <button
+                type="button"
+                className="rover-lab__pin-clear"
+                aria-label="取消爬坡对照"
+                onClick={() => setPinned(null)}
+              >
+                <X size={12} aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
           <div className="rover-lab__result" data-caution={driven === 0 || reserveN <= loadN * 0.05}>
             <span className="rover-lab__status" role="status">{verdict}</span>
             <span>牵引余量 <b>{reserveN > 0 ? "+" : ""}{reserveText} N</b></span>
           </div>
+
+          {pinned && (
+            <div className="rover-lab__compare" role="region" aria-label="爬坡工况对照差值">
+              <div className="rover-lab__compare-row">
+                <span>对照：{pinned.angle}° · {pinned.driven} 轮 · μ={pinned.mu.toFixed(2)}</span>
+                {isSameAsPinned ? (
+                  <em>调坡度或切路面看 Δ 余量</em>
+                ) : (
+                  <span className="rover-lab__compare-deltas">
+                    Δ余量 <b>{fmtSigned(reserveN - pinned.reserveN, 2)} N</b>
+                    {criticalDeg !== null && pinned.criticalDeg !== null && Math.abs(criticalDeg - pinned.criticalDeg) > 0.05 && (
+                      <> · Δ临界角 <b>{fmtSigned(criticalDeg - pinned.criticalDeg, 1)}°</b></>
+                    )}
+                  </span>
+                )}
+              </div>
+              {baselineChanges.length > 0 && (
+                <p>{baselineChanges.length === 1 ? `唯一改变变量：${baselineChanges[0]}` : `变更条件：${baselineChanges.join("；")}`}</p>
+              )}
+            </div>
+          )}
         </div>
         <div className="rover-lab__actions">
           <button type="button" className="rover-lab__next" onClick={() => onNext(driven)}>拆看底盘 <ArrowRight size={18} aria-hidden="true" /></button>

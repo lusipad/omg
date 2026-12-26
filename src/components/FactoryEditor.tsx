@@ -1,5 +1,5 @@
 import { useState, type RefObject } from "react";
-import { ArrowDown, ArrowUp, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUp, Download, Factory, Forklift, PackageOpen, Plus, Trash2, Upload } from "lucide-react";
 import { FACTORY_LIMITS, getFactoryModel, replaceFactoryResourcePackage, resolveFactoryParameters, type FactoryLayout, type FactoryLine, type FactoryResource, type FactoryRole, type FactoryStage } from "@contracts/factory";
 import { packageKey, type DevicePackage } from "@contracts/twin-device";
 import type { TwinWorkspace } from "@contracts/twin-simulation";
@@ -25,11 +25,13 @@ function newStage(stages: FactoryStage[]): FactoryStage {
 
 type Props = {
   workspace: TwinWorkspace; draft: FactoryLayout; tab: "devices" | "lines"; selectedId: string;
+  baselineLabel?: string;
   onSelect: (id: string) => void; onChange: (next: FactoryLayout) => void;
+  onOpenLines: () => void;
   onAddResource: (pkg: DevicePackage) => void; onImport?: () => void; onOpenStructure: (id: string) => void; replacementRef: RefObject<HTMLSelectElement | null>;
 };
 
-function DeviceEditor({ workspace, draft, selectedId, onSelect, onChange, onAddResource, onImport, onOpenStructure, replacementRef }: Props) {
+function DeviceEditor({ workspace, draft, selectedId, onSelect, onChange, onAddResource, onImport, onOpenStructure, onOpenLines, replacementRef }: Props) {
   const [addKey, setAddKey] = useState("");
   const packages = workspace.packages.filter(p => p.factory);
   const add = packages.find(p => packageKey(p) === addKey) ?? packages[0];
@@ -58,7 +60,27 @@ function DeviceEditor({ workspace, draft, selectedId, onSelect, onChange, onAddR
     onChange({ ...draft, resources, lines }); onSelect(resources[0]?.id ?? "");
   }
   return <section className="min-w-0 space-y-4" aria-label="工厂设备编辑器">
-    <div className="flex min-w-0 flex-wrap items-end gap-2">
+    {!packages.length && !selected ? <div className="grid overflow-hidden rounded-xl border md:grid-cols-2">
+      <div className="space-y-4 bg-background/40 p-5 sm:p-7">
+        <h3 className="text-xl font-semibold">放置第一台设备</h3>
+        <p className="max-w-sm text-sm leading-6 text-muted-foreground">导入带有工厂模型的设备包，设置工位坐标，再为各道工序指定设备。</p>
+        {onImport && <Button type="button" onClick={onImport}><Upload />导入设备包或 BOM</Button>}
+        <div className="flex flex-wrap gap-4 text-xs">
+          <a className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary" href={import.meta.env.BASE_URL + "assemblies/cnc-factory/devices.library.json"} download><Download size={14} />示例设备库</a>
+          <a className="inline-flex items-center gap-1 text-muted-foreground hover:text-primary" href={import.meta.env.BASE_URL + "assemblies/cnc-factory/bom.csv"} download><Download size={14} />示例 BOM</a>
+        </div>
+      </div>
+      <figure className="engineering-grid grid place-content-center gap-4 px-3 py-6">
+        <div className="flex items-center gap-3 text-muted-foreground sm:gap-6">
+          <span className="grid justify-items-center gap-2 text-xs"><PackageOpen className="size-8 text-primary" />上料</span>
+          <ArrowRight aria-hidden size={16} />
+          <span className="grid justify-items-center gap-2 text-xs"><Forklift className="size-8 text-primary" />运输</span>
+          <ArrowRight aria-hidden size={16} />
+          <span className="grid justify-items-center gap-2 text-xs"><Factory className="size-8 text-primary" />加工</span>
+        </div>
+        <figcaption className="text-center text-xs text-muted-foreground">工序示意</figcaption>
+      </figure>
+    </div> : <div className="flex min-w-0 flex-wrap items-end gap-2">
       <label className="min-w-[min(100%,12rem)] flex-1"><span className="field-label">从设备库添加</span>
         <select className={selectStyle} disabled={!packages.length} value={add ? packageKey(add) : ""} onChange={e => setAddKey(e.target.value)}>
           {!packages.length && <option value="">工程内尚无工厂设备包</option>}
@@ -67,15 +89,10 @@ function DeviceEditor({ workspace, draft, selectedId, onSelect, onChange, onAddR
       <Button type="button" variant="outline" disabled={!add || draft.resources.length >= FACTORY_LIMITS.resources}
         onClick={() => add && onAddResource(add)}><Plus />添加设备</Button>
       {onImport && <Button type="button" variant="ghost" onClick={onImport}><Upload />导入设备包或 BOM</Button>}
-    </div>
-    {!selected ? <div className="surface-inset space-y-2 p-4 text-sm text-muted-foreground">
-      <p>{packages.length ? "选择一个设备包，添加工厂中的第一台设备。" : "导入设备包后即可放置工位、输送线和移动机器人。"}</p>
-      {!packages.length && <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs">
-        <a className="text-primary underline-offset-4 hover:underline" href={import.meta.env.BASE_URL + "assemblies/cnc-factory/devices.library.json"} download>示例设备库</a>
-        <a className="text-primary underline-offset-4 hover:underline" href={import.meta.env.BASE_URL + "assemblies/cnc-factory/bom.csv"} download>示例 BOM</a>
-      </div>}
-    </div>
-      : <div className="surface-inset min-w-0 space-y-4 p-3 sm:p-4">
+      {selected && <Button type="button" variant="secondary" onClick={onOpenLines}>安排产线工序<ArrowRight /></Button>}
+    </div>}
+    {!selected && !!packages.length && <p className="text-sm text-muted-foreground">选择一个设备包，添加工厂中的第一台设备。</p>}
+    {selected && <div className="surface-inset min-w-0 space-y-4 p-3 sm:p-4">
         <div className="flex min-w-0 flex-wrap items-end gap-2">
           <label className="min-w-[min(100%,12rem)] flex-1"><span className="field-label">编辑设备实例</span>
             <select className={selectStyle} value={selected.id} onChange={e => onSelect(e.target.value)}>
@@ -185,7 +202,7 @@ function LineEditor({ workspace, draft, onChange }: Props) {
           {!line && <option value="">尚无产线</option>}
           {draft.lines.map(l => <option key={l.id} value={l.id}>{l.name || l.id}</option>)}
         </select></label>
-      <Button type="button" variant="outline" disabled={draft.lines.length >= FACTORY_LIMITS.lines} onClick={() => {
+      <Button type="button" variant={line ? "outline" : "default"} disabled={draft.lines.length >= FACTORY_LIMITS.lines} onClick={() => {
         const id = nextId("line-", draft.lines);
         const addition = { id, name: `产线 ${draft.lines.length + 1}`, batch: { quantity: 1, releaseIntervalS: 0 }, stages: [] };
         onChange({ ...draft, lines: [...draft.lines, addition] }); setLineId(id); setStageId("");
@@ -194,6 +211,7 @@ function LineEditor({ workspace, draft, onChange }: Props) {
         const lines = draft.lines.filter(l => l.id !== line.id); onChange({ ...draft, lines }); setLineId(lines[0]?.id ?? ""); setStageId("");
       }}><Trash2 />移除产线</Button>}
     </div>
+    {!line && <p className="text-sm leading-6 text-muted-foreground">添加第一条产线，填写批量与投料间隔，再按先后顺序添加工序。</p>}
     {line && <div className="surface-inset min-w-0 space-y-4 p-3 sm:p-4">
       <div className="grid min-w-0 gap-3 sm:grid-cols-3">
         <label className="min-w-0"><span className="field-label">产线名称</span><Input value={line.name} maxLength={160} onChange={e => edit({ ...line, name: e.target.value })} /></label>
@@ -210,9 +228,12 @@ function LineEditor({ workspace, draft, onChange }: Props) {
         }}><Plus />添加工序</Button>
       </div>
       {line.stages.length > 0 && <ol className="flex flex-wrap gap-1.5" aria-label="依次选择工序">
-        {line.stages.map((s, i) => <li key={s.id} className="max-w-full"><Button type="button" size="sm" variant={s === stage ? "secondary" : "ghost"}
-          aria-pressed={s === stage} className="max-w-full" onClick={() => setStageId(s.id)}><span className="mono text-xs text-muted-foreground">{i + 1}</span>
-          <span className="truncate">{s.name || s.id}</span></Button></li>)}
+        {line.stages.map((s, i) => <li key={s.id} className="flex min-w-0 max-w-full items-center gap-1.5">
+          {i > 0 && <ArrowRight size={14} aria-hidden className="shrink-0 text-muted-foreground" />}
+          <Button type="button" size="sm" variant="outline" aria-pressed={s === stage}
+            className="min-w-0 shrink aria-pressed:border-primary/50 aria-pressed:bg-primary/10 aria-pressed:text-primary" onClick={() => setStageId(s.id)}>
+            <span className="mono text-xs">{i + 1}</span><span className="truncate">{s.name || s.id}</span>
+          </Button></li>)}
       </ol>}
       {stage && <div className="min-w-0 space-y-4">
         <div className="grid min-w-0 gap-3 sm:grid-cols-2">
@@ -241,8 +262,16 @@ function LineEditor({ workspace, draft, onChange }: Props) {
 
 export default function FactoryEditor(props: Props) {
   return <div className="surface min-w-0 space-y-4 p-4 sm:p-5">
-    <label className="block max-w-lg"><span className="field-label">工厂名称</span>
-      <Input value={props.draft.name} maxLength={160} onChange={e => props.onChange({ ...props.draft, name: e.target.value })} /></label>
+    <header className="flex flex-wrap items-center justify-between gap-2 border-b pb-4">
+      <label className="flex min-w-0 max-w-lg basis-full items-center gap-3 sm:flex-1"><span className="shrink-0 font-semibold">工厂名称</span>
+        <Input value={props.draft.name} maxLength={160} onChange={e => props.onChange({ ...props.draft, name: e.target.value })} /></label>
+      <p className="text-xs tabular-nums text-muted-foreground">{props.draft.resources.length} 台设备 · {props.draft.lines.length} 条产线</p>
+    </header>
+    {props.baselineLabel && (
+      <p role="status" className="rounded-md border border-primary/35 bg-primary/10 px-3 py-2 text-xs text-primary">
+        已固定对照基准：{props.baselineLabel} · 替换工位设备包或修改节拍后点击「保存并运行」即可查看整批完工时间 Δ 与利用率变化。
+      </p>
+    )}
     {props.tab === "devices" ? <DeviceEditor {...props} /> : <LineEditor {...props} />}
   </div>;
 }
